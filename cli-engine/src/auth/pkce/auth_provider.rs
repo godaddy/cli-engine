@@ -7,8 +7,8 @@
 use async_trait::async_trait;
 
 use super::{
-    PkceAuthProvider, StepUp, Verification, ensure_granted, granted_scopes, plan_step_up,
-    union_scopes,
+    PkceAuthProvider, StepUp, Verification, ensure_granted, enumerate, granted_scopes,
+    plan_step_up, union_scopes,
 };
 use crate::{Credential, Result, auth::AuthProvider, auth::CredentialRequest, error::CliCoreError};
 
@@ -85,10 +85,9 @@ impl AuthProvider for PkceAuthProvider {
     }
 
     async fn list_environments(&self) -> Result<Vec<String>> {
-        // Keyring and file-fallback storage do not support listing; return only
-        // the in-memory cache keys as a hint. Tokens that survived a restart via
-        // file fallback are not enumerated here.
-        let cache = self.cache.read().await;
-        Ok(cache.keys().cloned().collect())
+        // Storage backends cannot enumerate, so this asks about the environments the
+        // provider knows (declared ones and any cached token) and keeps those the
+        // backend really holds a credential for.
+        Ok(enumerate::environments_with_credentials(self).await)
     }
 }
