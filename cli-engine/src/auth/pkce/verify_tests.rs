@@ -12,13 +12,14 @@ use chrono::Utc;
 use serde_json::{Map, Value, json};
 
 use super::bearer_tests::{id_token_expiring_at, token_with_expired_access, token_with_id_token};
-use super::tests::{MemoryStorage, make_jwt, valid_token};
+use super::tests::{make_jwt, valid_token};
 use super::{
     Bearer, IdTokenVerifier, PkceAuthProvider, StoredToken, VerifiedIdToken, VerifyError,
     test_provider,
 };
 use crate::CredentialRequest;
 use crate::auth::AuthProvider;
+use crate::auth::MemoryStorage;
 use crate::auth::storage::{CredentialKey, CredentialStorage};
 use crate::middleware::CommandMeta;
 

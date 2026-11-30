@@ -3,12 +3,9 @@
 
 use std::sync::Arc;
 
-use super::{
-    PkceAuthProvider, test_provider,
-    tests::{MemoryStorage, valid_token},
-};
+use super::{PkceAuthProvider, test_provider, tests::valid_token};
 use crate::auth::{
-    AuthProvider, Dispatcher,
+    AuthProvider, Dispatcher, MemoryStorage,
     storage::{CredentialKey, CredentialStorage},
 };
 use crate::config::CredentialStore;

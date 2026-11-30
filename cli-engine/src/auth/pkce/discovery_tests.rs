@@ -462,11 +462,8 @@ async fn extra_allowed_hosts_admit_endpoints_the_issuer_host_would_not() {
 // The provider's use of discovery
 // ---------------------------------------------------------------------------
 
-use super::{
-    PkceAuthProvider,
-    tests::{MemoryStorage, valid_token},
-};
-use crate::auth::{AuthProvider, storage::CredentialStorage};
+use super::{PkceAuthProvider, tests::valid_token};
+use crate::auth::{AuthProvider, MemoryStorage, storage::CredentialStorage};
 use crate::environments::{EnvTable, Environments};
 
 /// A provider whose endpoints come from `discovery`, with deliberately empty ones

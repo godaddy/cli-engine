@@ -12,10 +12,11 @@ use std::{
 use chrono::Utc;
 use serde_json::{Value, json};
 
-use super::tests::{MemoryStorage, make_jwt, valid_token};
+use super::tests::{make_jwt, valid_token};
 use super::{Bearer, PkceAuthProvider, StoredToken, test_provider};
 use crate::CredentialRequest;
 use crate::auth::AuthProvider;
+use crate::auth::MemoryStorage;
 use crate::middleware::CommandMeta;
 
 /// 2100-01-01T00:00:00Z.

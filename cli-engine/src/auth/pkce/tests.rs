@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -15,10 +14,9 @@ use super::{
     DEFAULT_IDENTITY_CLAIMS, PkceAuthProvider, StoredToken, TOKEN_EXPIRY_BUFFER_SECS, test_provider,
 };
 use crate::CredentialRequest;
-use crate::auth::AuthProvider;
 use crate::auth::storage::{CredentialKey, CredentialStorage};
+use crate::auth::{AuthProvider, MemoryStorage};
 use crate::config::CredentialStore;
-use std::collections::HashMap;
 
 pub(super) fn valid_token(access_token: &str) -> StoredToken {
     StoredToken {
@@ -719,45 +717,6 @@ fn require_nonce_defaults_to_false() {
 #[test]
 fn with_required_nonce_sets_flag() {
     assert!(test_provider().with_required_nonce().require_nonce);
-}
-
-/// In-memory [`CredentialStorage`] double: lets us assert the provider
-/// delegates load/save/delete without any real keychain or filesystem.
-#[derive(Debug, Default)]
-pub(super) struct MemoryStorage {
-    pub(super) entries: std::sync::Mutex<HashMap<String, String>>,
-}
-
-impl MemoryStorage {
-    fn entry_key(key: &CredentialKey<'_>) -> String {
-        format!("{}/{}/{}", key.app_id, key.provider, key.env)
-    }
-}
-
-#[async_trait]
-impl CredentialStorage for MemoryStorage {
-    async fn load(&self, key: &CredentialKey<'_>) -> Option<String> {
-        self.entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&Self::entry_key(key))
-            .cloned()
-    }
-
-    async fn save(&self, key: &CredentialKey<'_>, value: &str) -> crate::Result<()> {
-        self.entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(Self::entry_key(key), value.to_owned());
-        Ok(())
-    }
-
-    async fn delete(&self, key: &CredentialKey<'_>) {
-        self.entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&Self::entry_key(key));
-    }
 }
 
 #[test]

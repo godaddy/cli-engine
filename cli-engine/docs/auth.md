@@ -418,6 +418,22 @@ With `auto` storage, what is listed always matches what `load` can return: when 
 
 `with_file_fallback(bool)` is deprecated: `true` maps to `CredentialStore::Auto` and `false` to `CredentialStore::Keyring`. Use `with_credential_store` instead.
 
+### Testing with an in-memory store
+
+`MemoryStorage` is a `CredentialStorage` that keeps everything in memory and never persists, so a test of code that stores credentials does not touch the system keychain or the user's config directory. Inject it with `PkceAuthProvider::with_storage` (or into anything else that takes a `CredentialStorage`), and keep an `Arc` of it to inspect what was stored:
+
+```rust
+use std::sync::Arc;
+use cli_engine::{CredentialKey, CredentialStorage, MemoryStorage};
+
+let storage = Arc::new(MemoryStorage::new());
+let provider = my_provider().with_storage(storage.clone());
+// ... run the code under test ...
+let stored = storage.load(&CredentialKey::new("my-cli", "primary", "dev")).await;
+```
+
+Separate instances share nothing, so tests cannot affect each other through it. Its `list` returns the distinct environment names it holds, across every app and provider. It is a test double: the credentials in it are lost when the process exits and are not protected in any way.
+
 ## Dispatcher
 
 [`Dispatcher`](../src/auth/dispatcher.rs) routes auth calls by provider name:
