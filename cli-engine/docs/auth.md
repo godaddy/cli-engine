@@ -381,6 +381,16 @@ Tokens are persisted through the injectable `CredentialStorage` trait rather tha
 - **`auto`** (`AutoStorage`) — try the keychain, and transparently fall back to an unencrypted file when the keychain backend is unavailable.
 - **`file`** (`FileStorage`) — never contact the keychain. Tokens are written as **unencrypted JSON** to `<config-base>/<app_id>/credentials/<provider>-<env>.json` (`0600` on Unix), where `<config-base>` is `$XDG_CONFIG_HOME`, `$HOME/Library/Application Support` (macOS), `$HOME/.config` (other Unix), or `%APPDATA%` (Windows).
 
+### Listing Stored Environments
+
+`auth status` (with no `--env`) asks each provider which environments hold a credential. A storage backend cannot answer that: the system keychain has no way to list items by prefix, and scanning the credentials directory is ambiguous, because `<provider>-<env>.json` reads the same for provider `a` with env `b-c` as for provider `a-b` with env `c`.
+
+So `PkceAuthProvider` asks about the environments it knows and keeps the ones the backend really holds a credential for. It knows the environments declared with `with_environments`, plus any it holds a token for in memory. This works the same for `keyring`, `file` and `auto`, and across a restart, because the answer comes from the backend and not from the process. A credential that was deleted outside the CLI is not listed.
+
+Declare the environments. A credential under a name the provider was never told about is not found, because there is nothing to ask the backend about; with no declared environments a fresh process lists none. Listing reads `environments.toml` and loads once per declared environment, which is cheap for a small fixed set such as `ote` and `prod`.
+
+With `auto` storage, what is listed always matches what `load` can return: when the keychain is unreachable, only the credentials in the file are listed, and when it returns, only the keychain's are.
+
 ### Selecting a mode
 
 `file` is the recommended escape hatch on **WSL and headless Linux**, where a Secret Service daemon is often missing or awkward to run. Operators can disable the keychain without code changes, with this precedence (highest first):
