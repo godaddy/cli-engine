@@ -747,7 +747,7 @@ async fn a_verifier_plugs_into_a_provider_end_to_end() {
 
     let f = fixture();
     let server = KeyServer::start(Reply::Body(key_set(vec![rsa_jwk(&f.rsa_a, "key-a")]))).await;
-    let storage = Arc::new(super::tests::MemoryStorage::default());
+    let storage = Arc::new(crate::auth::MemoryStorage::default());
     let provider = super::test_provider()
         .with_app_id("app")
         .with_storage(storage)

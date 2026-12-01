@@ -363,6 +363,8 @@ impl PkceAuthProvider {
     /// and the config-driven default. Use this to plug in a bespoke
     /// [`CredentialStorage`] (for example an in-memory store in tests, or a
     /// remote secret manager).
+    ///
+    /// [`MemoryStorage`](crate::MemoryStorage) is the ready-made one for tests.
     #[must_use]
     pub fn with_storage(mut self, storage: Arc<dyn CredentialStorage>) -> Self {
         self.storage_override = Some(storage);

@@ -121,7 +121,7 @@ pub mod tree;
 #[cfg(feature = "pkce-auth")]
 pub use auth::storage::{AutoStorage, KeyringStorage};
 pub use auth::storage::{
-    CredentialKey, CredentialStorage, FileStorage, default_storage, storage_for,
+    CredentialKey, CredentialStorage, FileStorage, MemoryStorage, default_storage, storage_for,
 };
 pub use auth::{
     AUTH_LOGIN_VIEW_ID, AUTH_STATUS_VIEW_ID, AuthLoginResult, AuthProvider, AuthStatusEntry,

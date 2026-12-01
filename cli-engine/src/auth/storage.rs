@@ -11,6 +11,8 @@
 //!
 //! - [`FileStorage`] — unencrypted JSON under the config base directory. Always
 //!   available; needs no system dependencies.
+//! - [`MemoryStorage`] — keeps everything in memory and never persists; a test
+//!   double, not a mode a user can select.
 //! - `KeyringStorage` — the system keychain only (requires the `pkce-auth`
 //!   feature and the `keyring` crate).
 //! - `AutoStorage` — keychain with a transparent file fallback when the
@@ -275,6 +277,9 @@ impl CredentialStorage for FileStorage {
         }
     }
 }
+
+mod memory;
+pub use memory::MemoryStorage;
 
 #[cfg(feature = "pkce-auth")]
 pub use keychain::{AutoStorage, KeyringStorage};

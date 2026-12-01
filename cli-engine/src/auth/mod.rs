@@ -37,7 +37,9 @@ pub use exec::{
 };
 #[cfg(feature = "pkce-auth")]
 pub use storage::{AutoStorage, KeyringStorage};
-pub use storage::{CredentialKey, CredentialStorage, FileStorage, default_storage, storage_for};
+pub use storage::{
+    CredentialKey, CredentialStorage, FileStorage, MemoryStorage, default_storage, storage_for,
+};
 
 use crate::Result;
 use crate::middleware::CommandMeta;
