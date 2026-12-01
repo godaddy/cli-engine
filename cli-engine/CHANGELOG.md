@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.10.8](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.7...cli-engine-v0.10.8) (2026-12-01)
+
+
+### Features
+
+* **auth:** add a public in-memory CredentialStorage for tests ([#150](https://github.com/godaddy/cli-engine/issues/150)) ([3c19a61](https://github.com/godaddy/cli-engine/commit/3c19a61decb8379aa85b7a793fe4c2ff24cffef2))
+* **auth:** let PkceAuthProvider use the id_token as the bearer credential ([#141](https://github.com/godaddy/cli-engine/issues/141)) ([868ec71](https://github.com/godaddy/cli-engine/commit/868ec711112ed103153adf02900f8e614587a6bb))
+* **auth:** list stored environments ([#146](https://github.com/godaddy/cli-engine/issues/146)) ([4d18120](https://github.com/godaddy/cli-engine/commit/4d1812063e562c604969bbc93fc9169a064f2515))
+* **auth:** resolve PKCE endpoints from OIDC discovery with host pinning ([#145](https://github.com/godaddy/cli-engine/issues/145)) ([22e7d36](https://github.com/godaddy/cli-engine/commit/22e7d36bc840ca3fba803bfdc6695d86c3bea60d))
+* **auth:** verify id_tokens in PkceAuthProvider with a pluggable verifier ([#143](https://github.com/godaddy/cli-engine/issues/143)) ([e9ec8e1](https://github.com/godaddy/cli-engine/commit/e9ec8e1572ae7b623d2ce7ff862c04a722274b49))
+
+
+### Bug Fixes
+
+* **auth:** refuse credential files that others can reach or that are symlinks ([#147](https://github.com/godaddy/cli-engine/issues/147)) ([fcb2e06](https://github.com/godaddy/cli-engine/commit/fcb2e064ded59fbde62c5dc629fca5c17ef5a640))
+
 ## [0.10.7](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.6...cli-engine-v0.10.7) (2026-11-24)
 
 
