@@ -17,6 +17,10 @@ use std::sync::Arc;
 use crate::env_config::{EnvConfig, EnvConfigError, EnvSource, EnvVarSource};
 use crate::{Result, error::CliCoreError};
 
+/// Long name of the global flag that selects the active environment unless a
+/// consumer renames it with [`Environments::with_flag_name`].
+const DEFAULT_FLAG_NAME: &str = "env";
+
 /// A consumer-supplied callback that defines an environment purely from outside
 /// the compiled/file layers (for example, from environment variables) when a
 /// name isn't known to either. See [`Environments::with_fallback`].
@@ -56,6 +60,7 @@ pub struct Environments {
     app_id: String,
     file_path_override: Option<std::path::PathBuf>,
     fallback: Option<EnvironmentFallback>,
+    flag_name: String,
 }
 
 impl std::fmt::Debug for Environments {
@@ -67,6 +72,7 @@ impl std::fmt::Debug for Environments {
             .field("app_id", &self.app_id)
             .field("file_path_override", &self.file_path_override)
             .field("fallback", &self.fallback.is_some())
+            .field("flag_name", &self.flag_name)
             .finish()
     }
 }
@@ -89,6 +95,7 @@ impl Environments {
             app_id: String::new(),
             file_path_override: None,
             fallback: None,
+            flag_name: DEFAULT_FLAG_NAME.to_owned(),
         }
     }
 
@@ -157,6 +164,43 @@ impl Environments {
         self
     }
 
+    /// Renames the global flag that selects the active environment (default
+    /// `env`, so `--env <name>`), for a consumer whose commands already use
+    /// `--env` for something else.
+    ///
+    /// `name` is the flag's long name without the leading `--`. The engine
+    /// uses it for the clap long name and arg id, the startup prescan, help
+    /// text, and unknown-environment errors, and it is the key under which the
+    /// resolved environment is injected into the args of commands that do not
+    /// define that arg themselves. Only the flag is renamed: the `env` command
+    /// group keeps its name, and a command-local `--env` arg is left alone.
+    ///
+    /// `name` must not collide with another global flag (such as `output`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `name` is empty, starts with `-`, or contains
+    /// whitespace or `=`, none of which can be written as `--<name>[=<value>]`.
+    pub fn with_flag_name(mut self, name: impl Into<String>) -> Result<Self> {
+        let name = name.into();
+        if name.is_empty()
+            || name.starts_with('-')
+            || name.contains(|c: char| c.is_whitespace() || c == '=')
+        {
+            return Err(CliCoreError::message(format!(
+                "invalid environment flag name {name:?}: expected a long flag name \
+                 without the leading `--`, `=`, or whitespace"
+            )));
+        }
+        self.flag_name = name;
+        Ok(self)
+    }
+
+    /// The long name (without `--`) of the global active-environment flag.
+    pub(crate) fn flag_name(&self) -> &str {
+        &self.flag_name
+    }
+
     /// Test/advanced seam: force the environments file path.
     #[must_use]
     pub fn with_config_file_path_override(mut self, path: std::path::PathBuf) -> Self {
@@ -169,7 +213,7 @@ impl Environments {
     /// outside the compiled/file layers.
     ///
     /// [`resolve`](Self::resolve)/[`source`](Self::source) — and therefore
-    /// every path built on them, including the built-in `--env` flag and the
+    /// every path built on them, including the built-in environment flag and the
     /// `env` command group — consult `fallback` with the requested name
     /// whenever that name is unknown to both the compiled-in and
     /// `environments.toml` layers. Returning `Some(table)` lets a brand-new,
@@ -408,7 +452,7 @@ impl Environments {
     }
 
     /// Resolves the active environment name with precedence:
-    /// explicit `--env` override > persisted active > configured default.
+    /// explicit flag override > persisted active > configured default.
     #[must_use]
     pub fn effective_active(
         &self,
@@ -469,6 +513,23 @@ mod tests {
         fn drop(&mut self) {
             // SAFETY: test holds ENV_LOCK; clean up on any exit including panic.
             unsafe { std::env::remove_var(self.0) }
+        }
+    }
+
+    #[test]
+    fn flag_name_defaults_to_env_and_can_be_renamed() {
+        assert_eq!(Environments::new("prod").flag_name(), "env");
+        let renamed = Environments::new("prod").with_flag_name("api-env").unwrap();
+        assert_eq!(renamed.flag_name(), "api-env");
+    }
+
+    #[test]
+    fn flag_name_rejects_names_that_cannot_be_a_long_flag() {
+        for bad in ["", "--api-env", "-x", "a=b", "api env", "api\tenv"] {
+            assert!(
+                Environments::new("prod").with_flag_name(bad).is_err(),
+                "{bad:?} should be rejected"
+            );
         }
     }
 

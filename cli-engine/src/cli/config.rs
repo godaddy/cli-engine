@@ -196,8 +196,9 @@ pub struct CliConfig {
     /// Optional first-class environment system.
     ///
     /// Registered via [`CliConfig::with_environments`]. When set, the engine
-    /// registers a global `--env` flag, seeds the active environment into
-    /// middleware, and exposes it to handlers through
+    /// registers a global `--env` flag (renamable via
+    /// [`Environments::with_flag_name`](crate::environments::Environments::with_flag_name)),
+    /// seeds the active environment into middleware, and exposes it to handlers through
     /// [`CommandContext::environment`](crate::command::CommandContext::environment).
     pub environments: Option<Arc<crate::environments::Environments>>,
     /// Explicit argv override for [`super::Cli::new`]'s startup `--env` prescan,

@@ -51,8 +51,14 @@ impl Middleware {
         } = request;
         let no_auth = auth.is_none();
         let command_system = effective_request_system(system, command_path);
-        if !no_auth && !self.env.is_empty() && !args.contains_key("env") {
-            args.insert("env".to_owned(), Value::String(self.env.clone()));
+        // Keyed by the environment flag's name so a renamed flag (e.g.
+        // `api-env`) never shadows a command's own `env` arg, and vice versa.
+        let env_key = self
+            .environments
+            .as_ref()
+            .map_or("env", |environments| environments.flag_name());
+        if !no_auth && !self.env.is_empty() && !args.contains_key(env_key) {
+            args.insert(env_key.to_owned(), Value::String(self.env.clone()));
         }
 
         // Build a lazy resolver instead of resolving eagerly. No auth flow runs

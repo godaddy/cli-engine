@@ -358,8 +358,8 @@ pub(super) fn global_min_stage_override(app_id: &str) -> Option<Stage> {
     )
 }
 
-/// Pure scan over an arg iterator for the last `--env <value>`/`--env=<value>`
-/// occurrence — used only to seed [`Cli::new`](super::Cli::new)'s `flag_policy` (and therefore
+/// Pure scan over an arg iterator for the last `--<flag_name> <value>`/`--<flag_name>=<value>`
+/// occurrence (`--env` unless the consumer renamed the flag) — used only to seed [`Cli::new`](super::Cli::new)'s `flag_policy` (and therefore
 /// which flagged commands get pruned) before the command tree is built, since
 /// that decision can't be revisited once real argv is parsed. The real,
 /// per-invocation `--env` value used for dispatch still comes from
@@ -378,7 +378,12 @@ pub(super) fn global_min_stage_override(app_id: &str) -> Option<Stage> {
 /// empty value (`--env=` with nothing after the `=`, or `--env` immediately
 /// followed by another flag with nothing captured) is ignored rather than
 /// becoming a literal empty-string candidate.
-pub(super) fn prescan_env_flag(mut args: impl Iterator<Item = String>) -> Option<String> {
+pub(super) fn prescan_env_flag(
+    mut args: impl Iterator<Item = String>,
+    flag_name: &str,
+) -> Option<String> {
+    let long = format!("--{flag_name}");
+    let long_eq = format!("--{flag_name}=");
     let mut result = None;
     while let Some(arg) = args.next() {
         // clap's end-of-options sentinel: everything after a bare `--` is a
@@ -388,9 +393,9 @@ pub(super) fn prescan_env_flag(mut args: impl Iterator<Item = String>) -> Option
         if arg == "--" {
             break;
         }
-        let value = if let Some(v) = arg.strip_prefix("--env=") {
+        let value = if let Some(v) = arg.strip_prefix(long_eq.as_str()) {
             Some(v.to_owned())
-        } else if arg == "--env" {
+        } else if arg == long {
             // A space-separated value that itself looks like another flag
             // (starts with `-`) is not a value at all — clap rejects this
             // outright ("a value is required for '--env <ENV>' but none was
@@ -642,6 +647,114 @@ mod env_config_tests {
         assert_ne!(out.exit_code, 0);
         assert!(out.rendered.contains("nope"));
     }
+
+    fn renamed_cli(name: &str) -> Cli {
+        use crate::{CommandResult, CommandSpec, RuntimeCommandSpec};
+        use serde_json::json;
+        let environments = crate::environments::Environments::new("prod")
+            .with_environment("prod", crate::environments::EnvTable::new())
+            .with_environment("ote", crate::environments::EnvTable::new())
+            .with_flag_name("api-env")
+            .expect("valid flag name");
+        let mut cli = Cli::new(
+            CliConfig::new(name, "Env test", name)
+                .with_environments(Arc::new(environments))
+                .with_startup_args(Vec::<&str>::new()),
+        );
+        cli.add_command(RuntimeCommandSpec::new_with_context(
+            CommandSpec::new("whichenv", "echo env").no_auth(true),
+            async |ctx| {
+                Ok(CommandResult::new(
+                    json!({ "env": ctx.environment()?.name().to_owned() }),
+                ))
+            },
+        ));
+        cli.add_command(RuntimeCommandSpec::new_with_context(
+            CommandSpec::new("localenv", "own --env arg")
+                .no_auth(true)
+                .with_arg(clap::Arg::new("env").long("env").value_name("ENV")),
+            async |ctx| {
+                Ok(CommandResult::new(json!({
+                    "args": ctx.args,
+                    "active": ctx.environment()?.name().to_owned(),
+                })))
+            },
+        ));
+        cli
+    }
+
+    #[tokio::test]
+    async fn renamed_flag_selects_environment_in_both_spellings() {
+        let cli = renamed_cli("renamed1");
+        for argv in [
+            [
+                "renamed1",
+                "whichenv",
+                "--api-env",
+                "ote",
+                "--output",
+                "json",
+            ],
+            [
+                "renamed1",
+                "whichenv",
+                "--api-env=ote",
+                "--output",
+                "json",
+                "",
+            ],
+        ] {
+            let argv: Vec<&str> = argv.into_iter().filter(|a| !a.is_empty()).collect();
+            let out = cli.run(argv).await;
+            assert_eq!(out.exit_code, 0, "rendered: {}", out.rendered);
+            assert!(out.rendered.contains("ote"), "rendered: {}", out.rendered);
+        }
+    }
+
+    #[tokio::test]
+    async fn renamed_flag_unregisters_env_and_names_itself_in_help() {
+        let cli = renamed_cli("renamed2");
+        let help = cli.run(["renamed2", "whichenv", "--help"]).await.rendered;
+        assert!(help.contains("--api-env <ENV>"), "{help}");
+        assert!(!help.contains("--env <ENV>"), "{help}");
+        let out = cli
+            .run(["renamed2", "whichenv", "--env", "ote", "--output", "json"])
+            .await;
+        assert_ne!(
+            out.exit_code, 0,
+            "--env must not be registered when renamed"
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_environment_error_names_the_configured_flag() {
+        let cli = renamed_cli("renamed3");
+        let out = cli.run(["renamed3", "tree", "--api-env", "nope"]).await;
+        assert_ne!(out.exit_code, 0);
+        assert!(out.rendered.contains("--api-env"), "{}", out.rendered);
+        assert!(out.rendered.contains("nope"), "{}", out.rendered);
+    }
+
+    #[tokio::test]
+    async fn command_local_env_arg_is_independent_of_renamed_flag() {
+        let cli = renamed_cli("renamed4");
+        let out = cli
+            .run([
+                "renamed4",
+                "localenv",
+                "--env",
+                "katana-dev",
+                "--api-env",
+                "ote",
+                "--output",
+                "json",
+            ])
+            .await;
+        assert_eq!(out.exit_code, 0, "rendered: {}", out.rendered);
+        assert!(out.rendered.contains("katana-dev"), "{}", out.rendered);
+        assert!(out.rendered.contains("\"active\""), "{}", out.rendered);
+        assert!(out.rendered.contains("ote"), "{}", out.rendered);
+    }
 }
 
 #[cfg(test)]
@@ -656,9 +769,34 @@ mod prescan_env_flag_tests {
     }
 
     #[test]
+    fn custom_flag_name_is_matched_and_env_is_ignored() {
+        assert_eq!(
+            prescan_env_flag(argv(&["--api-env", "dev", "--env", "ote"]), "api-env"),
+            Some("dev".to_owned())
+        );
+        assert_eq!(
+            prescan_env_flag(argv(&["--api-env=test", "list"]), "api-env"),
+            Some("test".to_owned())
+        );
+        assert_eq!(
+            prescan_env_flag(argv(&["katana", "--env", "dev-private"]), "api-env"),
+            None
+        );
+    }
+
+    #[test]
+    fn custom_flag_name_is_not_a_prefix_match() {
+        assert_eq!(
+            prescan_env_flag(argv(&["--api-envx", "dev"]), "api-env"),
+            None
+        );
+        assert_eq!(prescan_env_flag(argv(&["--api", "dev"]), "api-env"), None);
+    }
+
+    #[test]
     fn finds_space_separated_value() {
         assert_eq!(
-            prescan_env_flag(argv(&["--dry-run", "--env", "dev", "list"])),
+            prescan_env_flag(argv(&["--dry-run", "--env", "dev", "list"]), "env"),
             Some("dev".to_owned())
         );
     }
@@ -666,19 +804,19 @@ mod prescan_env_flag_tests {
     #[test]
     fn finds_equals_separated_value() {
         assert_eq!(
-            prescan_env_flag(argv(&["--env=dev", "list"])),
+            prescan_env_flag(argv(&["--env=dev", "list"]), "env"),
             Some("dev".to_owned())
         );
     }
 
     #[test]
     fn is_none_without_the_flag() {
-        assert_eq!(prescan_env_flag(argv(&["env", "list"])), None);
+        assert_eq!(prescan_env_flag(argv(&["env", "list"]), "env"), None);
     }
 
     #[test]
     fn trailing_env_flag_with_no_value_is_none() {
-        assert_eq!(prescan_env_flag(argv(&["--env"])), None);
+        assert_eq!(prescan_env_flag(argv(&["--env"]), "env"), None);
     }
 
     #[test]
@@ -687,20 +825,23 @@ mod prescan_env_flag_tests {
         // can both appear (e.g. `app --env bar sub --env foo ...`); clap
         // resolves the *last* one as effective, so this scan must too.
         assert_eq!(
-            prescan_env_flag(argv(&["--env", "bar", "sub", "cmd", "--env", "foo", "arg"])),
+            prescan_env_flag(
+                argv(&["--env", "bar", "sub", "cmd", "--env", "foo", "arg"]),
+                "env"
+            ),
             Some("foo".to_owned())
         );
     }
 
     #[test]
     fn ignores_an_empty_equals_value() {
-        assert_eq!(prescan_env_flag(argv(&["--env="])), None);
+        assert_eq!(prescan_env_flag(argv(&["--env="]), "env"), None);
     }
 
     #[test]
     fn empty_occurrence_does_not_clobber_an_earlier_real_value() {
         assert_eq!(
-            prescan_env_flag(argv(&["--env", "dev", "--env="])),
+            prescan_env_flag(argv(&["--env", "dev", "--env="]), "env"),
             Some("dev".to_owned())
         );
     }
@@ -710,7 +851,7 @@ mod prescan_env_flag_tests {
         // clap rejects `--env --dry-run` outright ("a value is required for
         // '--env <ENV>' but none was supplied") rather than treating
         // `--dry-run` as the value; this scan must agree.
-        assert_eq!(prescan_env_flag(argv(&["--env", "--dry-run"])), None);
+        assert_eq!(prescan_env_flag(argv(&["--env", "--dry-run"]), "env"), None);
     }
 
     #[test]
@@ -718,7 +859,7 @@ mod prescan_env_flag_tests {
         // `--env=-foo` is unambiguous (unlike the space-separated form) and
         // still accepted, matching clap's own disambiguation rule.
         assert_eq!(
-            prescan_env_flag(argv(&["--env=-foo"])),
+            prescan_env_flag(argv(&["--env=-foo"]), "env"),
             Some("-foo".to_owned())
         );
     }
@@ -727,13 +868,16 @@ mod prescan_env_flag_tests {
     fn stops_at_the_end_of_options_sentinel() {
         // Everything after a bare `--` is positional to clap, never a flag —
         // `app cmd -- --env dev` must not be read as a real `--env` override.
-        assert_eq!(prescan_env_flag(argv(&["cmd", "--", "--env", "dev"])), None);
+        assert_eq!(
+            prescan_env_flag(argv(&["cmd", "--", "--env", "dev"]), "env"),
+            None
+        );
     }
 
     #[test]
     fn a_real_flag_before_the_sentinel_is_still_found() {
         assert_eq!(
-            prescan_env_flag(argv(&["--env", "dev", "--", "positional"])),
+            prescan_env_flag(argv(&["--env", "dev", "--", "positional"]), "env"),
             Some("dev".to_owned())
         );
     }

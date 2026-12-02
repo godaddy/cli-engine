@@ -7486,6 +7486,83 @@ async fn middleware_run_does_not_override_explicit_env_arg() {
 }
 
 #[tokio::test]
+async fn middleware_injects_env_under_the_renamed_flag_name_only() {
+    let authz = Arc::new(CaptureArgsAuthorizer::default());
+    let mut middleware = Middleware::new();
+    middleware
+        .auth
+        .register(Arc::new(FakeProvider::new("primary", "tester")));
+    middleware.default_auth_provider = "primary".to_owned();
+    middleware.output_format = "json".to_owned();
+    middleware.env = "prod".to_owned();
+    middleware.environments = Some(Arc::new(
+        cli_engine::environments::Environments::new("prod")
+            .with_flag_name("api-env")
+            .expect("valid flag name"),
+    ));
+    middleware.authz = Some(authz.clone());
+
+    middleware
+        .run(
+            middleware_request_with_system(
+                CommandMeta::default(),
+                "things:list",
+                "things-api",
+                value_map([]),
+                // A command-owned `env` arg (e.g. a product environment).
+                value_map([("env", json!("staging"))]),
+                "",
+                false,
+            ),
+            async |_credential| Ok(CommandResult::new(json!({"name": "thing"}))),
+        )
+        .await
+        .expect("middleware success should render");
+
+    let args = authz.args().await;
+    assert_eq!(args[0].get("env"), Some(&json!("staging")));
+    assert_eq!(args[0].get("api-env"), Some(&json!("prod")));
+}
+
+#[tokio::test]
+async fn middleware_does_not_override_explicit_arg_named_like_the_renamed_flag() {
+    let authz = Arc::new(CaptureArgsAuthorizer::default());
+    let mut middleware = Middleware::new();
+    middleware
+        .auth
+        .register(Arc::new(FakeProvider::new("primary", "tester")));
+    middleware.default_auth_provider = "primary".to_owned();
+    middleware.output_format = "json".to_owned();
+    middleware.env = "prod".to_owned();
+    middleware.environments = Some(Arc::new(
+        cli_engine::environments::Environments::new("prod")
+            .with_flag_name("api-env")
+            .expect("valid flag name"),
+    ));
+    middleware.authz = Some(authz.clone());
+
+    middleware
+        .run(
+            middleware_request_with_system(
+                CommandMeta::default(),
+                "things:list",
+                "things-api",
+                value_map([]),
+                value_map([("api-env", json!("dev"))]),
+                "",
+                false,
+            ),
+            async |_credential| Ok(CommandResult::new(json!({"name": "thing"}))),
+        )
+        .await
+        .expect("middleware success should render");
+
+    let args = authz.args().await;
+    assert_eq!(args[0].get("api-env"), Some(&json!("dev")));
+    assert!(!args[0].contains_key("env"));
+}
+
+#[tokio::test]
 async fn middleware_passes_command_scopes_to_provider_and_supports_step_up() {
     let recorded = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
     let mut middleware = Middleware::new();

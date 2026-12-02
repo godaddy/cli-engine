@@ -202,10 +202,11 @@ impl Cli {
         if config.authz.is_some() || config.auditor.is_some() || config.activity.is_some() {
             root = register_reason_flag(root);
         }
-        if config.environments.is_some() {
+        if let Some(environments) = &config.environments {
+            let flag_name = environments.flag_name();
             root = root.arg(
-                Arg::new("env")
-                    .long("env")
+                Arg::new(flag_name.to_owned())
+                    .long(flag_name.to_owned())
                     .global(true)
                     .value_name("ENV")
                     .display_order(crate::flags::global_flag_order::ENV)
@@ -262,6 +263,7 @@ impl Cli {
                     .iter()
                     .skip(1) // argv[0] is the program name, same convention `run`/`execute_from` use
                     .map(|arg| arg.to_string_lossy().into_owned()),
+                environments.flag_name(),
             );
             // The same `Arc` the consumer shared with any `PkceAuthProvider` is
             // reused, so the file layer and active-env persistence resolve

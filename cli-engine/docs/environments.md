@@ -4,7 +4,7 @@
 
 When `CliConfig::with_environments` is called, the engine:
 
-- Registers a global `--env` flag on every command.
+- Registers a global `--env` flag on every command (the name is configurable; see [Renaming the flag](#renaming-the-flag)).
 - Seeds the active environment into middleware at startup.
 - Exposes the resolved environment to handlers via `CommandContext::environment` (raw, generic) or `CommandContext::environment_config::<T>()` (typed).
 - Mounts the built-in `env list / get / set / info` commands under the admin help category.
@@ -177,11 +177,29 @@ The active environment controls which environment is targeted when no `--env` fl
 
 **Precedence** (highest first):
 
-1. `--env <name>` on the command line.
+1. `--env <name>` on the command line (or the flag name set with `with_flag_name`).
 2. The `environment.active` key in the per-application config file (persisted by `env set`).
 3. The default set in `Environments::new(default_env)`.
 
 `env set <name>` validates that the environment is defined and then writes `environment.active` to the config file. The next invocation (without `--env`) reads the default from that file.
+
+### Renaming the flag
+
+A consumer whose commands already use `--env` for something else (a product or application environment, say) can give the engine's flag another name:
+
+```rust,no_run
+use cli_engine::environments::Environments;
+
+let environments = Environments::new("prod")
+    .with_flag_name("api-env")
+    .expect("valid flag name");
+```
+
+The engine then registers `--api-env` instead of `--env`, and `--env` is no longer registered by the engine at all. The configured name is used everywhere the engine refers to the flag: the clap long name and arg id, the startup prescan that shapes feature-flag pruning, `--help`, unknown-environment errors (`--api-env: unknown environment "nope"; known: ...`), and the key under which the resolved environment is injected into the args seen by authorizers, auditors, and activity emitters.
+
+That injected key follows the rename, so a command that defines its own `env` arg keeps its value untouched, and a command that defines an arg named like the renamed flag keeps that instead. A consumer that reads the injected value out of `args["env"]` must read `args["api-env"]` after renaming, or use `CommandContext::environment`.
+
+Only the flag is renamed. The `env list / get / set / info` command group keeps its name, and so do the `--env` arguments of the built-in `auth login / status / logout` commands, which name a credential environment locally and fall back to the active environment when omitted. `with_flag_name` returns an error for a name that cannot be written as `--<name>` (empty, leading `-`, or containing whitespace or `=`). The name must not collide with another global flag such as `--output`.
 
 The built-in commands are:
 
