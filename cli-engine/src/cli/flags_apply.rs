@@ -410,13 +410,18 @@ pub(super) fn prescan_env_flag(mut args: impl Iterator<Item = String>) -> Option
 
 #[cfg(test)]
 mod macos_config_dir_tests {
-    use crate::config::test_env::lock;
+    use crate::config::test_env::{EnvVarGuard, lock};
     use crate::fs::{MacosConfigDir, config_base_dir};
     use crate::{Cli, CliConfig};
 
     #[test]
     fn cli_new_applies_the_configured_macos_config_dir() {
+        let home = std::env::temp_dir().join("cli-engine-cli-macos-config-dir-test");
+        // Isolate from the runner's environment: an inherited XDG_CONFIG_HOME
+        // would win over the setting under test.
         let _lock = lock();
+        let _xdg = EnvVarGuard::set("XDG_CONFIG_HOME", None);
+        let _home = EnvVarGuard::set("HOME", Some(&home));
         let before = config_base_dir();
         let _cli = Cli::new(
             CliConfig::new("gdx", "test", "gdx").with_macos_config_dir(MacosConfigDir::DotConfig),
@@ -424,9 +429,8 @@ mod macos_config_dir_tests {
         let after = config_base_dir();
         // Restore the process-wide default for other tests.
         crate::fs::set_macos_config_dir(MacosConfigDir::ApplicationSupport);
-        if cfg!(target_os = "macos") {
-            assert!(after.is_some_and(|p| p.ends_with(".config")));
-        } else {
+        assert_eq!(after, Some(home.join(".config")));
+        if !cfg!(target_os = "macos") {
             assert_eq!(before, after, "no effect off macOS");
         }
     }

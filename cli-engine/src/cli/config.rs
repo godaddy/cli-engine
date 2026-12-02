@@ -432,7 +432,8 @@ impl CliConfig {
     ///
     /// The default is `$HOME/Library/Application Support`. A CLI that already
     /// ships config under `$HOME/.config`, or wants the same path on Linux and
-    /// macOS, selects [`MacosConfigDir::DotConfig`] to keep that location; the
+    /// macOS, selects [`MacosConfigDir::DotConfig`](crate::fs::MacosConfigDir::DotConfig)
+    /// to keep that location; the
     /// startup migration is then skipped. Applied in [`Cli::new`](crate::Cli::new)
     /// before any config or credential file is read, and process-wide because
     /// [`config_base_dir`](crate::fs::config_base_dir) has no `CliConfig` in
