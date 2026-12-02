@@ -429,8 +429,11 @@ mod macos_config_dir_tests {
         let after = config_base_dir();
         // Restore the process-wide default for other tests.
         crate::fs::set_macos_config_dir(MacosConfigDir::ApplicationSupport);
-        assert_eq!(after, Some(home.join(".config")));
-        if !cfg!(target_os = "macos") {
+        if cfg!(target_os = "macos") {
+            assert_eq!(after, Some(home.join(".config")));
+        } else {
+            // Windows prefers %APPDATA% and Linux is already `.config`; the
+            // setting must change neither.
             assert_eq!(before, after, "no effect off macOS");
         }
     }
