@@ -199,7 +199,7 @@ The engine then registers `--api-env` instead of `--env`, and `--env` is no long
 
 That injected key follows the rename, so a command that defines its own `env` arg keeps its value untouched, and a command that defines an arg named like the renamed flag keeps that instead. A consumer that reads the injected value out of `args["env"]` must read `args["api-env"]` after renaming, or use `CommandContext::environment`.
 
-Only the flag is renamed. The `env list / get / set / info` command group keeps its name, and so do the `--env` arguments of the built-in `auth login / status / logout` commands, which name a credential environment locally and fall back to the active environment when omitted. `with_flag_name` returns an error for a name that cannot be written as `--<name>` (empty, leading `-`, or containing whitespace or `=`). The name must not collide with another global flag such as `--output`.
+Only the flag is renamed. The `env list / get / set / info` command group keeps its name, and so do the `--env` arguments of the built-in `auth login / status / logout` commands, which name a credential environment locally. `auth login` and `auth logout` fall back to the active environment when it is omitted; `auth status` instead reports every environment. `with_flag_name` returns an error for a name that cannot be written as `--<name>` (empty, leading `-`, or containing whitespace or `=`). The name must not collide with another global flag such as `--output`.
 
 The built-in commands are:
 
