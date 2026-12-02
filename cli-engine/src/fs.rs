@@ -8,7 +8,7 @@
 //! same path safety and atomic-write logic.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::error::CliCoreError;
 
@@ -30,25 +30,72 @@ fn home_application_support_dir() -> Option<PathBuf> {
     env_path("HOME").map(|home| home.join("Library").join("Application Support"))
 }
 
+/// Where the per-user config base lives on macOS when `XDG_CONFIG_HOME` is
+/// unset. Other platforms ignore this.
+///
+/// The default follows macOS convention. A CLI whose users already keep config
+/// under `$HOME/.config` (or who want one location across Linux and macOS) can
+/// opt out with [`set_macos_config_dir`] or
+/// [`CliConfig::with_macos_config_dir`](crate::CliConfig::with_macos_config_dir).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MacosConfigDir {
+    /// `$HOME/Library/Application Support`.
+    #[default]
+    ApplicationSupport,
+    /// `$HOME/.config`, matching Linux. The startup migration is skipped.
+    DotConfig,
+}
+
+/// Process-wide choice for [`MacosConfigDir`]. Global because
+/// [`config_base_dir`] is called from places with no `CliConfig` in scope
+/// (credential storage, the config file loader, shell completion).
+static MACOS_DOT_CONFIG: AtomicBool = AtomicBool::new(false);
+
+/// Selects the macOS config base used by [`config_base_dir`] and the startup
+/// migration for the rest of the process.
+///
+/// [`Cli::new`](crate::Cli::new) calls this when the `CliConfig` set one; call
+/// it directly only when using [`config_base_dir`] or the credential stores
+/// without a `Cli`. Set it before anything reads or writes config, since
+/// files already written under the other location are not moved.
+pub fn set_macos_config_dir(dir: MacosConfigDir) {
+    MACOS_DOT_CONFIG.store(dir == MacosConfigDir::DotConfig, Ordering::Relaxed);
+}
+
+fn macos_config_dir() -> MacosConfigDir {
+    if MACOS_DOT_CONFIG.load(Ordering::Relaxed) {
+        MacosConfigDir::DotConfig
+    } else {
+        MacosConfigDir::ApplicationSupport
+    }
+}
+
 /// Resolves the per-user base directory for an app's config and data files.
 ///
 /// Returns `$XDG_CONFIG_HOME` when set, else the platform-idiomatic default:
-/// `$HOME/Library/Application Support` on macOS, `%APPDATA%` on Windows, or
+/// `$HOME/Library/Application Support` on macOS (or `$HOME/.config` if
+/// [`MacosConfigDir::DotConfig`] was selected), `%APPDATA%` on Windows, or
 /// `$HOME/.config` elsewhere. Only absolute paths are accepted; a relative
 /// value is rejected so files never land relative to the current working
 /// directory.
 #[must_use]
 pub fn config_base_dir() -> Option<PathBuf> {
+    config_base_dir_for(cfg!(windows), cfg!(target_os = "macos"), macos_config_dir())
+}
+
+/// [`config_base_dir`] with the platform passed in, so every branch is
+/// testable on any host.
+fn config_base_dir_for(windows: bool, macos: bool, macos_dir: MacosConfigDir) -> Option<PathBuf> {
     env_path("XDG_CONFIG_HOME")
         .or_else(|| {
             // On Windows prefer APPDATA over HOME/.config: HOME is often set by
             // Git Bash/MSYS shells and would place files in a non-standard
             // location. On macOS prefer the idiomatic Application Support
-            // directory over XDG-conventional HOME/.config. `cfg!(...)` keeps
-            // every branch compiled (and type-checked) on all platforms.
-            if cfg!(windows) {
+            // directory over XDG-conventional HOME/.config unless the app
+            // opted out.
+            if windows {
                 env_path("APPDATA").or_else(home_config_dir)
-            } else if cfg!(target_os = "macos") {
+            } else if macos && macos_dir == MacosConfigDir::ApplicationSupport {
                 home_application_support_dir().or_else(home_config_dir)
             } else {
                 home_config_dir().or_else(|| env_path("APPDATA"))
@@ -67,7 +114,8 @@ const MACOS_MIGRATION_FLAG: &str = ".cli_engine_macos_migrated";
 /// Support` default change on macOS.
 ///
 /// No-op on any other platform, when `XDG_CONFIG_HOME` is set (the user
-/// already controls the location explicitly), or once the migration marker
+/// already controls the location explicitly), when the app selected
+/// [`MacosConfigDir::DotConfig`] (nothing moved), or once the migration marker
 /// exists under the new `<app_id>` directory. Otherwise moves every entry
 /// files and subdirectories alike, whatever they're named, out of
 /// `$HOME/.config/<app_id>` and into `$HOME/Library/Application
@@ -75,7 +123,10 @@ const MACOS_MIGRATION_FLAG: &str = ".cli_engine_macos_migrated";
 /// storage, and any consumer-owned files) may have written there and this
 /// function has no way to know their names.
 pub(crate) fn migrate_macos_config_dir(app_id: &str) {
-    if !cfg!(target_os = "macos") || env_path("XDG_CONFIG_HOME").is_some() {
+    if !cfg!(target_os = "macos")
+        || env_path("XDG_CONFIG_HOME").is_some()
+        || macos_config_dir() == MacosConfigDir::DotConfig
+    {
         return;
     }
     let (Some(new_base), Some(old_base)) = (home_application_support_dir(), home_config_dir())
@@ -506,6 +557,81 @@ mod tests {
         assert_eq!(
             config_base_dir(),
             Some(home.join("Library").join("Application Support"))
+        );
+    }
+
+    #[test]
+    fn config_base_dir_for_follows_the_macos_choice() {
+        let home = std::env::temp_dir().join("cli-engine-fs-base-for-test");
+        let _lock = lock();
+        let _xdg = EnvVarGuard::set("XDG_CONFIG_HOME", None);
+        let _home = EnvVarGuard::set("HOME", Some(&home));
+        assert_eq!(
+            config_base_dir_for(false, true, MacosConfigDir::ApplicationSupport),
+            Some(home.join("Library").join("Application Support"))
+        );
+        assert_eq!(
+            config_base_dir_for(false, true, MacosConfigDir::DotConfig),
+            Some(home.join(".config"))
+        );
+        // The choice is macOS-only: Linux is `.config` either way.
+        assert_eq!(
+            config_base_dir_for(false, false, MacosConfigDir::ApplicationSupport),
+            Some(home.join(".config"))
+        );
+    }
+
+    #[test]
+    fn config_base_dir_for_prefers_xdg_over_the_macos_choice() {
+        let dir = std::env::temp_dir().join("cli-engine-fs-base-for-xdg-test");
+        with_xdg_config_home(&dir, || {
+            assert_eq!(
+                config_base_dir_for(false, true, MacosConfigDir::DotConfig),
+                Some(dir.clone())
+            );
+        });
+    }
+
+    #[test]
+    fn set_macos_config_dir_round_trips() {
+        let _lock = lock();
+        set_macos_config_dir(MacosConfigDir::DotConfig);
+        assert_eq!(macos_config_dir(), MacosConfigDir::DotConfig);
+        set_macos_config_dir(MacosConfigDir::ApplicationSupport);
+        assert_eq!(macos_config_dir(), MacosConfigDir::ApplicationSupport);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn config_base_dir_honors_dot_config_choice_on_macos() {
+        let home = std::env::temp_dir().join("cli-engine-fs-dotconfig-test");
+        let _lock = lock();
+        let _xdg = EnvVarGuard::set("XDG_CONFIG_HOME", None);
+        let _home = EnvVarGuard::set("HOME", Some(&home));
+        set_macos_config_dir(MacosConfigDir::DotConfig);
+        let resolved = config_base_dir();
+        set_macos_config_dir(MacosConfigDir::ApplicationSupport);
+        assert_eq!(resolved, Some(home.join(".config")));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn migrate_macos_config_dir_is_a_noop_for_dot_config_choice() {
+        let home = std::env::temp_dir().join("cli-engine-fs-migrate-dotconfig-test");
+        let old_app_dir = home.join(".config").join("my-app");
+        std::fs::remove_dir_all(&home).ok();
+        std::fs::create_dir_all(&old_app_dir).expect("mkdir");
+        std::fs::write(old_app_dir.join("config.toml"), "x = 1").expect("write");
+        let _lock = lock();
+        let _xdg = EnvVarGuard::set("XDG_CONFIG_HOME", None);
+        let _home = EnvVarGuard::set("HOME", Some(&home));
+        set_macos_config_dir(MacosConfigDir::DotConfig);
+        migrate_macos_config_dir("my-app");
+        set_macos_config_dir(MacosConfigDir::ApplicationSupport);
+        assert!(old_app_dir.join("config.toml").is_file());
+        assert!(
+            !home.join("Library").exists(),
+            "nothing is created or moved"
         );
     }
 

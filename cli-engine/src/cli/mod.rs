@@ -152,6 +152,10 @@ impl Cli {
     /// Builds a CLI application from declarative configuration.
     #[must_use]
     pub fn new(config: CliConfig) -> Self {
+        // Before anything below resolves a config path (migration, config file).
+        if let Some(dir) = config.macos_config_dir {
+            crate::fs::set_macos_config_dir(dir);
+        }
         let auth_providers = config.auth_providers.clone();
         let guides = config.guides.clone();
         let views = config.views.clone();

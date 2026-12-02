@@ -140,6 +140,9 @@ pub struct CliConfig {
     /// the engine derives `name/version` from this config. See
     /// [`CliConfig::user_agent_string`].
     pub user_agent: Option<String>,
+    /// macOS config base override. `None` leaves the process-wide default
+    /// (Application Support). See [`CliConfig::with_macos_config_dir`].
+    pub macos_config_dir: Option<crate::fs::MacosConfigDir>,
     /// Opt-in client attribution (user-agent tokens and a hashed session
     /// header). See [`CliConfig::with_client_attribution`].
     pub attribution: Option<crate::transport::AttributionConfig>,
@@ -421,6 +424,22 @@ impl CliConfig {
     #[must_use]
     pub fn with_user_agent(mut self, user_agent: impl Into<String>) -> Self {
         self.user_agent = Some(user_agent.into());
+        self
+    }
+
+    /// Chooses where this CLI keeps per-user config on macOS when
+    /// `XDG_CONFIG_HOME` is unset.
+    ///
+    /// The default is `$HOME/Library/Application Support`. A CLI that already
+    /// ships config under `$HOME/.config`, or wants the same path on Linux and
+    /// macOS, selects [`MacosConfigDir::DotConfig`] to keep that location; the
+    /// startup migration is then skipped. Applied in [`Cli::new`](crate::Cli::new)
+    /// before any config or credential file is read, and process-wide because
+    /// [`config_base_dir`](crate::fs::config_base_dir) has no `CliConfig` in
+    /// scope. It has no effect on other platforms.
+    #[must_use]
+    pub fn with_macos_config_dir(mut self, dir: crate::fs::MacosConfigDir) -> Self {
+        self.macos_config_dir = Some(dir);
         self
     }
 
@@ -814,6 +833,7 @@ impl std::fmt::Debug for CliConfig {
             .field("long", &self.long)
             .field("build", &self.build)
             .field("app_id", &self.app_id)
+            .field("macos_config_dir", &self.macos_config_dir)
             .field("default_auth_provider", &self.default_auth_provider)
             .field("modules", &self.modules)
             .field("commands", &self.commands)
