@@ -161,6 +161,7 @@ pub use flags::{
     has_true_schema_flag, min_stage_env_var, output_env_var, register_global_flags,
     register_reason_flag, resolve_default_output_format,
 };
+pub use fs::MacosConfigDir;
 pub use guide::{GuideEntry, parse_guides, parse_guides_from_markdown};
 pub use middleware::{
     ActivityEmitter, ActivityEvent, Auditor, AuthRequirement, Authorizer, CommandMeta,
