@@ -111,7 +111,7 @@ use redirect::{REDIRECT_PORT_DEFAULT, RedirectPort};
 pub use scopes::ScopeHierarchy;
 use scopes::{
     StepUp, decode_jwt_claims, ensure_granted, extract_identity, granted_scopes, login_scopes,
-    plan_step_up, union_scopes, verify_id_token_nonce,
+    plan_step_up, scopes_to_verify, union_scopes, verify_id_token_nonce,
 };
 pub use stored_token::Bearer;
 use stored_token::StoredToken;

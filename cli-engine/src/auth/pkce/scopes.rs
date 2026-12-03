@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::StoredToken;
-use crate::{Result, error::CliCoreError};
+use crate::{Result, auth::require_named_scope, error::CliCoreError};
 
 #[derive(Debug, Deserialize)]
 pub(super) struct TokenResponse {
@@ -108,10 +108,8 @@ pub(super) fn union_scopes(
 /// is only called for a non-exclusive login, since resolving it can read
 /// `environments.toml`.
 ///
-/// An exclusive login that would request no real scope is refused, whether its
-/// list is empty or holds only empty or whitespace-only strings: an empty
-/// `scope` parameter makes authorization servers fall back to the client's
-/// defaults, the opposite of what was asked.
+/// An exclusive login that would request no real scope is refused (see
+/// [`require_named_scope`]).
 pub(super) fn login_scopes(
     exclusive: bool,
     granted: &[String],
@@ -120,12 +118,22 @@ pub(super) fn login_scopes(
 ) -> Result<Vec<String>> {
     let defaults = if exclusive { Vec::new() } else { defaults()? };
     let scopes = union_scopes(&defaults, granted, required);
-    if exclusive && scopes.iter().all(|scope| scope.trim().is_empty()) {
-        return Err(CliCoreError::message(
-            "an exclusive scope request must name at least one scope",
-        ));
+    if exclusive {
+        require_named_scope(&scopes)?;
     }
     Ok(scopes)
+}
+
+/// The scopes a request must actually find granted: `required` without the
+/// provider's always-requested scopes. Those are sent with every login but never
+/// checked, even when the caller also names one explicitly, because servers
+/// often leave them out of the scopes they report.
+pub(super) fn scopes_to_verify(required: &[String], always_requested: &[String]) -> Vec<String> {
+    required
+        .iter()
+        .filter(|scope| !always_requested.contains(scope))
+        .cloned()
+        .collect()
 }
 
 /// Reads the granted scopes from a JWT access token.

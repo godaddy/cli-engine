@@ -67,6 +67,19 @@ pub enum ScopeMode {
     Exclusive,
 }
 
+/// Refuses an exclusive scope request that names no real scope, whether `scopes`
+/// is empty or holds only blank strings: an empty `scope` parameter makes
+/// authorization servers fall back to the client's defaults, the opposite of
+/// what an exclusive request asks for.
+pub(crate) fn require_named_scope(scopes: &[String]) -> Result<()> {
+    if scopes.iter().any(|scope| !scope.trim().is_empty()) {
+        return Ok(());
+    }
+    Err(crate::CliCoreError::message(
+        "an exclusive scope request must name at least one scope",
+    ))
+}
+
 /// Everything an [`AuthProvider`] may inspect about the command requesting a
 /// credential.
 ///

@@ -4,15 +4,20 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use cli_engine::{AuthProvider, Cli, CliConfig, Credential, CredentialRequest, Result};
+use cli_engine::{
+    AuthProvider, Cli, CliConfig, Credential, CredentialRequest, Dispatcher, Result, ScopeMode,
+};
 
 /// `(scopes, exclusive)` for each credential request served.
 type Seen = Arc<Mutex<Vec<(Vec<String>, bool)>>>;
 
-/// Records `(scopes, exclusive)` for each credential request it serves.
+/// Records `(scopes, exclusive)` for each credential request it serves, and how
+/// many times it was logged out.
 #[derive(Debug, Default)]
 struct RecordingProvider {
     seen: Seen,
+    /// How many times the credential was cleared.
+    logouts: Arc<Mutex<usize>>,
 }
 
 #[async_trait]
@@ -41,6 +46,9 @@ impl AuthProvider for RecordingProvider {
     }
 
     async fn logout(&self, _env: &str) -> Result<()> {
+        if let Ok(mut logouts) = self.logouts.lock() {
+            *logouts += 1;
+        }
         Ok(())
     }
 
@@ -153,4 +161,46 @@ async fn only_scopes_with_a_blank_value_is_rejected_without_logging_in() {
         );
         assert!(seen.lock().expect("lock").is_empty(), "{blank:?}");
     }
+}
+
+/// Rejected input must not cost a valid session: the programmatic entry point
+/// validates before it logs out.
+#[tokio::test]
+async fn a_blank_exclusive_login_is_refused_before_the_credential_is_cleared() {
+    let provider = RecordingProvider::default();
+    let seen = Arc::clone(&provider.seen);
+    let logouts = Arc::clone(&provider.logouts);
+    let mut dispatcher = Dispatcher::new();
+    dispatcher.register(Arc::new(provider));
+
+    for blank in [vec![], scopes(&[""]), scopes(&["  "])] {
+        let err = dispatcher
+            .login_with_scope_mode("primary", "prod", &blank, ScopeMode::Exclusive)
+            .await
+            .expect_err("a blank exclusive request is refused");
+        assert!(err.to_string().contains("at least one scope"), "{blank:?}");
+    }
+    assert_eq!(
+        *logouts.lock().expect("lock"),
+        0,
+        "the session must survive"
+    );
+    assert!(seen.lock().expect("lock").is_empty(), "and no login starts");
+}
+
+#[tokio::test]
+async fn a_named_exclusive_login_logs_out_then_requests_once() {
+    let provider = RecordingProvider::default();
+    let seen = Arc::clone(&provider.seen);
+    let logouts = Arc::clone(&provider.logouts);
+    let mut dispatcher = Dispatcher::new();
+    dispatcher.register(Arc::new(provider));
+
+    dispatcher
+        .login_with_scope_mode("primary", "prod", &scopes(&["a"]), ScopeMode::Exclusive)
+        .await
+        .expect("login");
+
+    assert_eq!(*logouts.lock().expect("lock"), 1);
+    assert_eq!(*seen.lock().expect("lock"), vec![(scopes(&["a"]), true)]);
 }

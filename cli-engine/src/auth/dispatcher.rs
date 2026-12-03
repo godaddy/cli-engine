@@ -2,7 +2,7 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 
-use super::{AuthProvider, Credential, CredentialRequest, ScopeMode};
+use super::{AuthProvider, Credential, CredentialRequest, ScopeMode, require_named_scope};
 use crate::middleware::CommandMeta;
 use crate::{CliCoreError, Result};
 
@@ -125,6 +125,10 @@ impl Dispatcher {
         mode: ScopeMode,
     ) -> Result<Credential> {
         let provider = self.get(name)?;
+        // Before the logout below, so rejected input never costs a valid session.
+        if mode == ScopeMode::Exclusive {
+            require_named_scope(scopes)?;
+        }
         if let Err(err) = provider.logout(env).await {
             tracing::debug!(provider = name, error = %err, "ignoring logout error before login");
         }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::bearer_tests::serve_token_json;
-use super::scopes::{login_scopes, union_scopes};
+use super::scopes::{login_scopes, scopes_to_verify, union_scopes};
 use super::tests::valid_token;
 use super::{PkceAuthProvider, StoredToken, test_provider};
 use crate::auth::{AuthProvider, MemoryStorage};
@@ -201,4 +201,56 @@ fn the_flag_round_trips_through_storage() {
     let json = serde_json::to_string(&token).expect("serialize");
     let back: StoredToken = serde_json::from_str(&json).expect("deserialize");
     assert!(back.exclusive_scopes);
+}
+
+#[test]
+fn always_requested_scopes_are_never_verified_even_when_named() {
+    let verify = scopes_to_verify(
+        &strings(&["read", "openid"]),
+        &strings(&["openid", "offline_access"]),
+    );
+    assert_eq!(verify, vec!["read"]);
+}
+
+/// `--only-scopes openid read` on a provider that always requests `openid`: a
+/// server that reports only `read` must not fail the login over `openid`.
+#[tokio::test]
+async fn naming_an_always_requested_scope_does_not_require_it_to_be_granted() {
+    let provider = test_provider().with_always_requested_scopes(&["openid"]);
+    let mut token = valid_token("opaque-token");
+    token.scopes = strings(&["read"]);
+    provider.store_cached_token("dev", token).await;
+    let meta = meta_with(&["read", "openid"], ScopeMode::Additive);
+    let req = CredentialRequest::new("dev", "app:list", "read", &meta);
+
+    let credential = provider
+        .get_credential_for(&req)
+        .await
+        .expect("openid is requested, not verified, so the grant covers the command");
+    assert_eq!(credential.token, "opaque-token");
+}
+
+/// A stored token that survived the best-effort logout must not satisfy an
+/// explicit exclusive login. A blank scope list makes the new login fail before
+/// any browser flow, so reaching that error proves the cached token (which would
+/// otherwise cover the empty requirement) was bypassed.
+#[tokio::test]
+async fn an_exclusive_login_ignores_a_surviving_stored_token() {
+    let provider = test_provider();
+    let mut token = valid_token("wide-token");
+    token.scopes = strings(&["read", "write"]);
+    provider.store_cached_token("dev", token).await;
+
+    let covered = meta_with(&[], ScopeMode::Additive);
+    provider
+        .get_credential_for(&CredentialRequest::new("dev", "app:list", "read", &covered))
+        .await
+        .expect("an ordinary command still reuses the cached token");
+
+    let exclusive = meta_with(&[" "], ScopeMode::Exclusive);
+    let err = provider
+        .get_credential_for(&CredentialRequest::new("dev", "", "", &exclusive))
+        .await
+        .expect_err("the cached wide token must not satisfy an exclusive login");
+    assert!(err.to_string().contains("at least one scope"));
 }
