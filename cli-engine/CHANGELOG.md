@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.9](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.8...cli-engine-v0.10.9) (2026-12-03)
+
+
+### Features
+
+* **environments:** let consumers rename the global --env flag ([#153](https://github.com/godaddy/cli-engine/issues/153)) ([961c671](https://github.com/godaddy/cli-engine/commit/961c671a5c6833a775566c09a66fd2bbf92111b3))
+* **fs:** let a CLI keep ~/.config as its macOS config base ([#152](https://github.com/godaddy/cli-engine/issues/152)) ([ae632db](https://github.com/godaddy/cli-engine/commit/ae632dbfe305c98eac1f92b8f6dba90c3a9a96e2))
+
 ## [0.10.8](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.7...cli-engine-v0.10.8) (2026-12-01)
 
 
