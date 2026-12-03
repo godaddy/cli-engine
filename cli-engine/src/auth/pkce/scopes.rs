@@ -108,9 +108,10 @@ pub(super) fn union_scopes(
 /// is only called for a non-exclusive login, since resolving it can read
 /// `environments.toml`.
 ///
-/// An exclusive login that would request nothing is refused: an empty `scope`
-/// parameter makes authorization servers fall back to the client's defaults,
-/// the opposite of what was asked.
+/// An exclusive login that would request no real scope is refused, whether its
+/// list is empty or holds only empty or whitespace-only strings: an empty
+/// `scope` parameter makes authorization servers fall back to the client's
+/// defaults, the opposite of what was asked.
 pub(super) fn login_scopes(
     exclusive: bool,
     granted: &[String],
@@ -119,7 +120,7 @@ pub(super) fn login_scopes(
 ) -> Result<Vec<String>> {
     let defaults = if exclusive { Vec::new() } else { defaults()? };
     let scopes = union_scopes(&defaults, granted, required);
-    if exclusive && scopes.is_empty() {
+    if exclusive && scopes.iter().all(|scope| scope.trim().is_empty()) {
         return Err(CliCoreError::message(
             "an exclusive scope request must name at least one scope",
         ));

@@ -129,23 +129,28 @@ async fn only_scopes_conflicts_with_scope() {
 }
 
 #[tokio::test]
-async fn only_scopes_with_an_empty_value_is_rejected_without_logging_in() {
-    let (cli, seen) = cli_with_recorder();
-    let output = cli
-        .run([
-            "my-cli",
-            "auth",
-            "login",
-            "--env",
-            "prod",
-            "--only-scopes",
-            "",
-            "--output",
-            "json",
-        ])
-        .await;
+async fn only_scopes_with_a_blank_value_is_rejected_without_logging_in() {
+    for blank in ["", "   "] {
+        let (cli, seen) = cli_with_recorder();
+        let output = cli
+            .run([
+                "my-cli",
+                "auth",
+                "login",
+                "--env",
+                "prod",
+                "--only-scopes",
+                blank,
+                "--output",
+                "json",
+            ])
+            .await;
 
-    assert_ne!(output.exit_code, 0);
-    assert!(output.rendered.contains("--only-scopes needs at least one"));
-    assert!(seen.lock().expect("lock").is_empty());
+        assert_ne!(output.exit_code, 0, "{blank:?}");
+        assert!(
+            output.rendered.contains("--only-scopes needs at least one"),
+            "{blank:?}"
+        );
+        assert!(seen.lock().expect("lock").is_empty(), "{blank:?}");
+    }
 }

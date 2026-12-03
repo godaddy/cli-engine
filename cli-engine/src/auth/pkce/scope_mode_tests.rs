@@ -58,6 +58,15 @@ fn an_exclusive_login_that_requests_nothing_is_refused() {
     assert!(err.to_string().contains("at least one scope"));
 }
 
+#[test]
+fn an_exclusive_login_of_only_blank_scopes_is_refused() {
+    for blank in [vec![String::new()], strings(&["  ", "\t"])] {
+        let err = login_scopes(true, &[], &blank, defaults)
+            .expect_err("a blank scope would send an empty scope parameter");
+        assert!(err.to_string().contains("at least one scope"), "{blank:?}");
+    }
+}
+
 /// The step-up case: the session already holds `read`, and a command needs `write`.
 #[test]
 fn an_exclusive_step_up_requests_only_what_is_granted_and_required() {

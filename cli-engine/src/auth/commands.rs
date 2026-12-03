@@ -279,15 +279,15 @@ fn login_scopes(args: &serde_json::Map<String, Value>) -> Result<(Vec<String>, S
 /// JSON array (multiple values) or a single string.
 fn string_vec_arg(args: &serde_json::Map<String, Value>, name: &str) -> Vec<String> {
     match args.get(name) {
-        // Drop empty strings: an empty scope token is never valid and only
-        // produces confusing auth-server errors.
+        // Drop empty and whitespace-only strings: such a scope token is never
+        // valid and only produces confusing auth-server errors.
         Some(Value::Array(items)) => items
             .iter()
             .filter_map(Value::as_str)
-            .filter(|value| !value.is_empty())
+            .filter(|value| !value.trim().is_empty())
             .map(str::to_owned)
             .collect(),
-        Some(Value::String(value)) if !value.is_empty() => vec![value.clone()],
+        Some(Value::String(value)) if !value.trim().is_empty() => vec![value.clone()],
         _ => Vec::new(),
     }
 }
