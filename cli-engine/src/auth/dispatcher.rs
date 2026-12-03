@@ -135,6 +135,7 @@ impl Dispatcher {
         let mut meta = CommandMeta::default();
         meta.set_scopes(scopes.to_vec());
         meta.set_scope_mode(mode);
+        meta.set_explicit_login();
         let req = CredentialRequest::new(env, "", "", &meta);
         provider.get_credential_for(&req).await
     }

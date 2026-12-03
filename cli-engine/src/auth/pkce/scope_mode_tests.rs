@@ -230,27 +230,80 @@ async fn naming_an_always_requested_scope_does_not_require_it_to_be_granted() {
     assert_eq!(credential.token, "opaque-token");
 }
 
-/// A stored token that survived the best-effort logout must not satisfy an
-/// explicit exclusive login. A blank scope list makes the new login fail before
-/// any browser flow, so reaching that error proves the cached token (which would
-/// otherwise cover the empty requirement) was bypassed.
+fn explicit_login(scopes: &[&str], mode: ScopeMode) -> CommandMeta {
+    let mut meta = meta_with(scopes, mode);
+    meta.set_explicit_login();
+    meta
+}
+
+/// A stored token that survived the best-effort logout must not stand in for an
+/// explicit login. With a requirement the token already covers, reuse would
+/// return it; the login must instead start a flow, which is observable here as
+/// the blank-scope refusal that precedes any browser.
 #[tokio::test]
-async fn an_exclusive_login_ignores_a_surviving_stored_token() {
+async fn an_explicit_exclusive_login_ignores_a_surviving_stored_token() {
     let provider = test_provider();
     let mut token = valid_token("wide-token");
     token.scopes = strings(&["read", "write"]);
     provider.store_cached_token("dev", token).await;
 
-    let covered = meta_with(&[], ScopeMode::Additive);
+    let ordinary = meta_with(&[], ScopeMode::Additive);
     provider
-        .get_credential_for(&CredentialRequest::new("dev", "app:list", "read", &covered))
+        .get_credential_for(&CredentialRequest::new(
+            "dev", "app:list", "read", &ordinary,
+        ))
         .await
         .expect("an ordinary command still reuses the cached token");
 
-    let exclusive = meta_with(&[" "], ScopeMode::Exclusive);
+    let exclusive = explicit_login(&[" "], ScopeMode::Exclusive);
     let err = provider
         .get_credential_for(&CredentialRequest::new("dev", "", "", &exclusive))
         .await
         .expect_err("the cached wide token must not satisfy an exclusive login");
     assert!(err.to_string().contains("at least one scope"));
+}
+
+/// An additive login after an exclusive session must not inherit its marker: if
+/// the old token survived logout, reusing it would keep later step-ups narrow
+/// and skip the defaults the user just asked for.
+///
+/// The callback port is occupied so a login that does start a flow fails at the
+/// bind, before any browser opens or any network call is made; reaching that
+/// error is what proves the surviving token was bypassed.
+#[tokio::test]
+async fn an_explicit_additive_login_ignores_a_surviving_exclusive_token() {
+    let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a port to occupy");
+    let port = occupied.local_addr().expect("local addr").port();
+    let provider = test_provider().with_redirect_port(port);
+    let mut token = valid_token("narrow-token");
+    token.scopes = strings(&["read"]);
+    token.exclusive_scopes = true;
+    provider.store_cached_token("dev", token).await;
+
+    let ordinary = meta_with(&[], ScopeMode::Additive);
+    let credential = provider
+        .get_credential_for(&CredentialRequest::new(
+            "dev", "app:list", "read", &ordinary,
+        ))
+        .await
+        .expect("an ordinary command reuses the cached token");
+    assert_eq!(credential.token, "narrow-token");
+
+    let additive = explicit_login(&[], ScopeMode::Additive);
+    let err = provider
+        .get_credential_for(&CredentialRequest::new("dev", "", "", &additive))
+        .await
+        .expect_err("an explicit login must start a flow, not reuse the stored token");
+    assert!(
+        err.to_string().contains("failed to bind callback server"),
+        "{err}"
+    );
+}
+
+#[test]
+fn explicit_login_is_off_unless_marked() {
+    let mut meta = CommandMeta::default();
+    assert!(!meta.is_explicit_login());
+    meta.set_explicit_login();
+    assert!(meta.is_explicit_login());
 }

@@ -30,14 +30,16 @@ impl AuthProvider for PkceAuthProvider {
         // even when also named in `required`.
         let verify = scopes_to_verify(required, &self.always_requested_scopes);
         let exclusive_login = req.meta.scopes_exclusive();
+        let explicit_login = req.meta.is_explicit_login();
 
         // Look for a usable token WITHOUT launching a flow, so we can pick the
         // scope set for a single login rather than authenticating twice (e.g.
         // `auth login --scope X` logs out first; resolving defaults and then
-        // stepping up would open the browser twice). An explicit exclusive login
-        // never reuses one: logout is best-effort, so a token that survived it
-        // may hold a wider grant than the login asked for.
-        let existing = if exclusive_login {
+        // stepping up would open the browser twice). An explicit login never
+        // reuses one: logout is best-effort, so a token that survived it could
+        // carry a different grant, or a different exclusive marker, than the
+        // login asked for.
+        let existing = if explicit_login {
             None
         } else {
             self.existing_token(env).await?

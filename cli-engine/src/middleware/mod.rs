@@ -18,6 +18,7 @@ mod run;
 pub type ValueMap = Map<String, Value>;
 
 const SCOPE_MODE_KEY: &str = "scope_mode";
+const EXPLICIT_LOGIN_KEY: &str = "explicit_login";
 const SCOPE_MODE_EXCLUSIVE: &str = "exclusive";
 
 /// Per-command metadata consumed by middleware.
@@ -58,6 +59,23 @@ impl CommandMeta {
     #[must_use]
     pub fn fixed_env(&self) -> Option<&str> {
         self.auth_metadata.get("fixed_env").map(String::as_str)
+    }
+
+    /// Whether this request is an explicit `auth login` rather than a command
+    /// needing a credential. A provider must not answer it from a stored
+    /// credential: the login clears storage first, but that is best-effort, so
+    /// a credential that survived it would otherwise silently stand in for the
+    /// login the user asked for.
+    #[must_use]
+    pub fn is_explicit_login(&self) -> bool {
+        self.auth_metadata.contains_key(EXPLICIT_LOGIN_KEY)
+    }
+
+    /// Marks this request as an explicit login. See
+    /// [`is_explicit_login`](Self::is_explicit_login).
+    pub fn set_explicit_login(&mut self) {
+        self.auth_metadata
+            .insert(EXPLICIT_LOGIN_KEY.to_owned(), "true".to_owned());
     }
 
     /// Whether the requested scopes are the *complete* set to authorize,
