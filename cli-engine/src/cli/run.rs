@@ -760,23 +760,27 @@ fn apply_config_flags(
     Ok(())
 }
 
-/// Applies the global `--env` override to a per-run middleware snapshot.
+/// Applies the global environment flag (`--env` unless renamed via
+/// `Environments::with_flag_name`) to a per-run middleware snapshot.
 ///
 /// The flag is only registered when environments are configured, so when it
 /// is present `middleware.environments` is set too. Validates the requested
 /// name against the registered environments and updates `middleware.env`,
 /// returning an error for an unknown environment.
 fn apply_env_flag(matches: &ArgMatches, middleware: &mut crate::Middleware) -> Result<()> {
-    // Guard on the environment system FIRST. The `--env` arg is only
+    // Guard on the environment system FIRST. The flag's arg is only
     // registered when environments are configured (the same condition that
-    // sets `middleware.environments`); calling `matches.get_one("env")` for
-    // an arg that was never registered panics in clap, which would break
-    // every CLI that does not use environments.
+    // sets `middleware.environments`); calling `matches.get_one` for an arg
+    // that was never registered panics in clap, which would break every CLI
+    // that does not use environments.
     let Some(environments) = middleware.environments.as_ref() else {
         return Ok(());
     };
-    if let Some(env) = matches.get_one::<String>("env") {
-        environments.source(env)?;
+    let flag_name = environments.flag_name();
+    if let Some(env) = matches.get_one::<String>(flag_name) {
+        environments
+            .source(env)
+            .map_err(|err| CliCoreError::message(format!("--{flag_name}: {err}")))?;
         middleware.env = env.clone();
     }
     Ok(())
