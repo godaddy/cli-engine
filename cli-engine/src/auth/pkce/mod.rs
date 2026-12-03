@@ -56,7 +56,6 @@
 
 use std::{collections::HashMap, net::TcpListener, sync::Arc, time::Duration};
 
-use chrono::SecondsFormat;
 use tokio::sync::RwLock;
 
 use crate::{
@@ -88,6 +87,8 @@ mod oauth_config;
 mod redirect;
 #[cfg(test)]
 mod redirect_tests;
+#[cfg(test)]
+mod scope_mode_tests;
 mod scopes;
 mod stored_token;
 #[cfg(test)]
@@ -109,8 +110,8 @@ use oauth_config::OAuthSection;
 use redirect::{REDIRECT_PORT_DEFAULT, RedirectPort};
 pub use scopes::ScopeHierarchy;
 use scopes::{
-    StepUp, decode_jwt_claims, ensure_granted, extract_identity, granted_scopes, plan_step_up,
-    union_scopes, verify_id_token_nonce,
+    StepUp, decode_jwt_claims, ensure_granted, extract_identity, granted_scopes, login_scopes,
+    plan_step_up, union_scopes, verify_id_token_nonce,
 };
 pub use stored_token::Bearer;
 use stored_token::StoredToken;
@@ -133,6 +134,10 @@ pub struct PkceAuthProvider {
     token_url: String,
     client_id: String,
     scopes: Vec<String>,
+    /// Scopes added to every login request, see
+    /// [`PkceAuthProvider::with_always_requested_scopes`]. Never checked against
+    /// what the server grants.
+    always_requested_scopes: Vec<String>,
     /// Optional environment resolver; when set, per-env OAuth config comes from
     /// the resolved environment instead of the base config passed to
     /// [`PkceAuthProvider::new`]. Looked up by the `env` passed to
@@ -179,13 +184,6 @@ pub struct PkceAuthProvider {
     discovery: Option<Arc<OidcDiscovery>>,
 }
 
-/// Formats Unix seconds as RFC 3339, or an empty string when out of range.
-fn rfc3339_secs(unix_seconds: i64) -> String {
-    chrono::DateTime::from_timestamp(unix_seconds, 0)
-        .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Secs, true))
-        .unwrap_or_default()
-}
-
 /// Default prioritized claim names for deriving a human-readable identity.
 const DEFAULT_IDENTITY_CLAIMS: &[&str] =
     &["email", "preferred_username", "username", "name", "sub"];
@@ -219,6 +217,7 @@ impl PkceAuthProvider {
             client: token_endpoint::client(),
             app_id: String::new(),
             storage_override: None,
+            always_requested_scopes: Vec::new(),
             store_mode: None,
             storage: tokio::sync::OnceCell::new(),
             identity_claims: DEFAULT_IDENTITY_CLAIMS
@@ -354,6 +353,22 @@ impl PkceAuthProvider {
     pub fn with_extra_scopes(mut self, scopes: &[impl AsRef<str>]) -> Self {
         self.scopes
             .extend(scopes.iter().map(|s| s.as_ref().to_owned()));
+        self
+    }
+
+    /// Sends `scopes` with every login, including an exclusive one
+    /// ([`ScopeMode::Exclusive`](crate::ScopeMode::Exclusive)) that otherwise
+    /// drops the default scopes.
+    ///
+    /// Use it for scopes the provider cannot work without, such as `openid`
+    /// (identity) or `offline_access` (refresh tokens), so a caller narrowing a
+    /// login cannot lose them by accident. They are only requested: unlike a
+    /// command's required scopes, they are not checked against what the
+    /// authorization server grants, because servers commonly omit such scopes
+    /// from the granted set they report.
+    #[must_use]
+    pub fn with_always_requested_scopes(mut self, scopes: &[impl AsRef<str>]) -> Self {
+        self.always_requested_scopes = scopes.iter().map(|s| s.as_ref().to_owned()).collect();
         self
     }
 
@@ -692,7 +707,7 @@ impl PkceAuthProvider {
             return Ok(token);
         }
         let scopes = self.effective_scopes(env)?;
-        self.reauthenticate(env, &scopes).await
+        self.reauthenticate(env, &scopes, false).await
     }
 
     /// Returns a usable token from the in-memory cache, keychain, or a refresh —
@@ -745,6 +760,8 @@ impl PkceAuthProvider {
         if refreshed.refresh_token.is_none() {
             refreshed.refresh_token = Some(refresh_token.to_owned());
         }
+        // A refresh response describes the grant, not how it was requested.
+        refreshed.exclusive_scopes = stored.exclusive_scopes;
         // Profile claims keep coming from the earlier id_token when a refresh
         // response omits one, but only when nothing relies on the id_token being
         // fresh: as the bearer, or under a verifier, a stale one is never reused.
@@ -807,13 +824,22 @@ impl PkceAuthProvider {
         verify::verify_token(verifier.as_ref(), audience, token).await
     }
 
-    /// Runs a fresh interactive PKCE flow requesting exactly `scopes`, replacing
-    /// any stored token for `env`.
-    async fn reauthenticate(&self, env: &str, scopes: &[String]) -> Result<StoredToken> {
+    /// Runs a fresh interactive PKCE flow requesting `scopes` plus any
+    /// [always-requested](Self::with_always_requested_scopes) scope, replacing
+    /// any stored token for `env`. `exclusive` is recorded on the new token so a
+    /// later step-up keeps the session narrow.
+    async fn reauthenticate(
+        &self,
+        env: &str,
+        scopes: &[String],
+        exclusive: bool,
+    ) -> Result<StoredToken> {
         // Resolved once for the whole login, so the audience the token is verified
         // against is the client id it was requested with.
         let oauth = self.resolved_oauth(env).await?;
-        let token = self.run_pkce_flow_with(&oauth, scopes).await?;
+        let requested = union_scopes(scopes, &[], &self.always_requested_scopes);
+        let mut token = self.run_pkce_flow_with(&oauth, &requested).await?;
+        token.exclusive_scopes = exclusive;
         let token = self.accept_login(env, token, &oauth.client_id).await?;
         // Announced only now: a token the verifier rejects, or that cannot be
         // stored, is not a completed authentication.

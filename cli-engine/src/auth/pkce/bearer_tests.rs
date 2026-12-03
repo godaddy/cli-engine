@@ -138,7 +138,10 @@ fn default_bearer_credential_keeps_the_access_token_and_its_expiry() {
         .bearer_credential("prod", &token)
         .expect("credential");
     assert_eq!(credential.token, "access-token");
-    assert_eq!(credential.expires_at, super::rfc3339_secs(token.expires_at));
+    assert_eq!(
+        credential.expires_at,
+        super::credential_build::rfc3339_secs(token.expires_at)
+    );
 }
 
 #[test]

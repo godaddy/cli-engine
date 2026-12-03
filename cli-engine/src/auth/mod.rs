@@ -27,7 +27,8 @@ use async_trait::async_trait;
 pub use commands::{
     AUTH_LOGIN_VIEW_ID, AUTH_STATUS_VIEW_ID, AuthLoginResult, AuthStatusEntry, auth_command_group,
     default_auth_login_view, default_auth_status_view, login_and_build,
-    login_and_build_with_scopes, logout_result, status_result, to_status_entry,
+    login_and_build_with_scope_mode, login_and_build_with_scopes, logout_result, status_result,
+    to_status_entry,
 };
 pub use credential::{CACHE_TTL, Credential};
 pub use dispatcher::{Dispatcher, SingleProvider, StatusEntry};
@@ -43,6 +44,28 @@ pub use storage::{
 
 use crate::Result;
 use crate::middleware::CommandMeta;
+
+/// How the scopes on a [`CredentialRequest`] combine with a provider's defaults.
+///
+/// Carried on [`CommandMeta`] (see [`CommandMeta::set_scope_mode`]) so any
+/// provider can read it. Providers without scope support ignore it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ScopeMode {
+    /// The requested scopes are added to the provider's default scopes. This
+    /// is the default, and what `auth login --scope` does.
+    #[default]
+    Additive,
+    /// The requested scopes are requested instead of the provider's default
+    /// scopes. This is what `auth login --only-scopes` does.
+    ///
+    /// This narrows a login but does not guarantee nothing else is requested:
+    /// a provider may still add scopes it always requires (see
+    /// `PkceAuthProvider::with_always_requested_scopes`). A provider with no
+    /// such scopes relies on the caller to include any it needs to function,
+    /// such as `openid` or `offline_access`.
+    Exclusive,
+}
 
 /// Everything an [`AuthProvider`] may inspect about the command requesting a
 /// credential.

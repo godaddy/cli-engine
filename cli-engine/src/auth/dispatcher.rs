@@ -2,7 +2,7 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 
-use super::{AuthProvider, Credential, CredentialRequest};
+use super::{AuthProvider, Credential, CredentialRequest, ScopeMode};
 use crate::middleware::CommandMeta;
 use crate::{CliCoreError, Result};
 
@@ -105,12 +105,32 @@ impl Dispatcher {
         env: &str,
         additional_scopes: &[String],
     ) -> Result<Credential> {
+        self.login_with_scope_mode(name, env, additional_scopes, ScopeMode::Additive)
+            .await
+    }
+
+    /// Like [`login_with_scopes`](Dispatcher::login_with_scopes), with an
+    /// explicit [`ScopeMode`]: [`ScopeMode::Exclusive`] requests `scopes`
+    /// instead of adding them to the provider's defaults. The provider may
+    /// still add scopes it always requires.
+    ///
+    /// The mode is carried on the synthesized request's [`CommandMeta`]
+    /// (see [`CommandMeta::set_scope_mode`]); providers without scope support
+    /// ignore it.
+    pub async fn login_with_scope_mode(
+        &self,
+        name: &str,
+        env: &str,
+        scopes: &[String],
+        mode: ScopeMode,
+    ) -> Result<Credential> {
         let provider = self.get(name)?;
         if let Err(err) = provider.logout(env).await {
             tracing::debug!(provider = name, error = %err, "ignoring logout error before login");
         }
         let mut meta = CommandMeta::default();
-        meta.set_scopes(additional_scopes.to_vec());
+        meta.set_scopes(scopes.to_vec());
+        meta.set_scope_mode(mode);
         let req = CredentialRequest::new(env, "", "", &meta);
         provider.get_credential_for(&req).await
     }

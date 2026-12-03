@@ -485,13 +485,25 @@ When a CLI registers auth providers or configures a default provider, `cli_engin
 
 | Command | Behavior |
 | --- | --- |
-| `auth login --provider NAME [--env ENV]` | Clears cached credentials for the explicit environment, or the active middleware environment when omitted, and authenticates. |
+| `auth login --provider NAME [--env ENV] [--scope SCOPE]... [--only-scopes SCOPE]...` | Clears cached credentials for the explicit environment, or the active middleware environment when omitted, and authenticates. `--scope` adds scopes to the provider's defaults; `--only-scopes` requests the scopes given instead of the defaults, plus any scopes the provider always requests. The two flags conflict. |
 | `auth status --provider NAME --env ENV` | Shows cached status for one provider and environment. |
 | `auth status` | Shows status for all providers and cached environments. |
 | `auth logout --provider NAME [--env ENV]` | Clears cached credentials for the explicit environment, or the active middleware environment when omitted. |
 
 These commands are implemented with the same `CommandSpec`, middleware, output envelope, and renderers
 as application commands.
+
+### Choosing scopes at login
+
+`--scope` is additive: the login requests the provider's default scopes plus the ones named. `--only-scopes` is exclusive: the login requests the scopes named instead of the provider's defaults, so the defaults are left out unless the caller repeats them. It is not a guarantee that nothing else is requested, because a provider can declare scopes it always requests (see below). Passing `--only-scopes` with no non-empty value is an error rather than a fallback to the defaults.
+
+Programmatic callers use `Dispatcher::login_with_scope_mode` with a `ScopeMode`. The mode travels on `CommandMeta` (`set_scope_mode`, `scopes_exclusive`), so a custom `AuthProvider` can honor it by checking `req.meta.scopes_exclusive()`. `PkceAuthProvider` does; providers that ignore scopes ignore the mode too.
+
+A provider that cannot work without certain scopes (typically `openid` and `offline_access`) can declare them with `PkceAuthProvider::with_always_requested_scopes`. They are added to every login, exclusive ones included, so `--only-scopes` cannot drop them and the login can request more than the scopes named. They are only requested, never checked against the granted set, because servers often leave such scopes out of the scopes they report.
+
+An exclusive login stays narrow. The token records that it was exclusive, and a later scope step-up requests only the scopes already granted plus the ones the command needs, without folding the provider's defaults back in. A refresh keeps the marker. Tokens stored before the marker existed behave as they always did.
+
+The session ends being exclusive when the login that created it is replaced. If the stored token can no longer be refreshed, the next command starts a new login, and that login is additive unless it was started with `--only-scopes` again.
 
 ### Human views
 
