@@ -17,6 +17,10 @@ mod run;
 /// JSON object map used for command args and metadata.
 pub type ValueMap = Map<String, Value>;
 
+const SCOPE_MODE_KEY: &str = "scope_mode";
+const EXPLICIT_LOGIN_KEY: &str = "explicit_login";
+const SCOPE_MODE_EXCLUSIVE: &str = "exclusive";
+
 /// Per-command metadata consumed by middleware.
 ///
 /// Command specs build this metadata automatically. Applications can also
@@ -55,6 +59,49 @@ impl CommandMeta {
     #[must_use]
     pub fn fixed_env(&self) -> Option<&str> {
         self.auth_metadata.get("fixed_env").map(String::as_str)
+    }
+
+    /// Whether this request is an explicit `auth login` rather than a command
+    /// needing a credential. A provider must not answer it from a stored
+    /// credential: the login clears storage first, but that is best-effort, so
+    /// a credential that survived it would otherwise silently stand in for the
+    /// login the user asked for.
+    #[must_use]
+    pub fn is_explicit_login(&self) -> bool {
+        self.auth_metadata.contains_key(EXPLICIT_LOGIN_KEY)
+    }
+
+    /// Marks this request as an explicit login. See
+    /// [`is_explicit_login`](Self::is_explicit_login).
+    pub fn set_explicit_login(&mut self) {
+        self.auth_metadata
+            .insert(EXPLICIT_LOGIN_KEY.to_owned(), "true".to_owned());
+    }
+
+    /// Whether the requested scopes are the *complete* set to authorize,
+    /// rather than an addition to the provider's defaults. See
+    /// [`ScopeMode::Exclusive`](crate::ScopeMode::Exclusive).
+    #[must_use]
+    pub fn scopes_exclusive(&self) -> bool {
+        self.auth_metadata
+            .get(SCOPE_MODE_KEY)
+            .is_some_and(|mode| mode == SCOPE_MODE_EXCLUSIVE)
+    }
+
+    /// Chooses whether [`scopes`](CommandMeta::scopes) replace the provider's
+    /// default scopes ([`ScopeMode::Exclusive`](crate::ScopeMode::Exclusive)) or
+    /// are added to them. Stored in `auth_metadata`, like
+    /// [`set_scopes`](Self::set_scopes), so metadata-aware providers see it.
+    pub fn set_scope_mode(&mut self, mode: crate::ScopeMode) {
+        match mode {
+            crate::ScopeMode::Exclusive => {
+                self.auth_metadata
+                    .insert(SCOPE_MODE_KEY.to_owned(), SCOPE_MODE_EXCLUSIVE.to_owned());
+            }
+            crate::ScopeMode::Additive => {
+                self.auth_metadata.remove(SCOPE_MODE_KEY);
+            }
+        }
     }
 
     /// Sets the OAuth scopes, keeping [`scopes`](CommandMeta::scopes) and

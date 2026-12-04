@@ -76,6 +76,16 @@ pub(super) struct StoredToken {
     #[serde(default)]
     #[zeroize(skip)]
     pub(super) scopes: Vec<String>,
+    /// Whether this login asked for only its own scopes
+    /// ([`ScopeMode::Exclusive`](crate::ScopeMode::Exclusive)). Scope step-up and
+    /// refresh keep a session narrow by not folding the provider's default
+    /// scopes back in. Not secret, so excluded from zeroization.
+    ///
+    /// `#[serde(default)]` keeps tokens stored before this field was added
+    /// loadable; they decode as not exclusive, the behavior they were issued under.
+    #[serde(default)]
+    #[zeroize(skip)]
+    pub(super) exclusive_scopes: bool,
     /// OIDC ID token, present when `openid` is among the granted scopes. Many
     /// IdPs (GoDaddy's included) leave profile claims (`email`/`name`/etc.) off
     /// the access token even when `openid`/`profile` are granted — those claims
@@ -130,6 +140,7 @@ impl std::fmt::Debug for StoredToken {
                 },
             )
             .field("scopes", &self.scopes)
+            .field("exclusive_scopes", &self.exclusive_scopes)
             .field("verified", &self.verified_claims.is_some())
             .finish()
     }

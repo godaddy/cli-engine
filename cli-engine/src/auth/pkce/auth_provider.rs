@@ -8,7 +8,7 @@ use async_trait::async_trait;
 
 use super::{
     PkceAuthProvider, StepUp, Verification, ensure_granted, enumerate, granted_scopes,
-    plan_step_up, union_scopes,
+    login_scopes, plan_step_up, scopes_to_verify,
 };
 use crate::{Credential, Result, auth::AuthProvider, auth::CredentialRequest, error::CliCoreError};
 
@@ -26,16 +26,29 @@ impl AuthProvider for PkceAuthProvider {
     async fn get_credential_for(&self, req: &CredentialRequest<'_>) -> Result<Credential> {
         let env = req.env;
         let required = &req.meta.scopes;
+        // Always-requested scopes are sent but never checked against the grant,
+        // even when also named in `required`.
+        let verify = scopes_to_verify(required, &self.always_requested_scopes);
+        let exclusive_login = req.meta.scopes_exclusive();
+        let explicit_login = req.meta.is_explicit_login();
 
         // Look for a usable token WITHOUT launching a flow, so we can pick the
         // scope set for a single login rather than authenticating twice (e.g.
         // `auth login --scope X` logs out first; resolving defaults and then
-        // stepping up would open the browser twice).
-        if let Some(token) = self.existing_token(env).await? {
+        // stepping up would open the browser twice). An explicit login never
+        // reuses one: logout is best-effort, so a token that survived it could
+        // carry a different grant, or a different exclusive marker, than the
+        // login asked for.
+        let existing = if explicit_login {
+            None
+        } else {
+            self.existing_token(env).await?
+        };
+        if let Some(token) = existing {
             // Decide based on what the token grants (JWT claim plus the scopes it
             // was obtained with).
             let granted = granted_scopes(&token);
-            match plan_step_up(&granted, required, &self.scope_hierarchy) {
+            match plan_step_up(&granted, &verify, &self.scope_hierarchy) {
                 StepUp::Covered => return self.bearer_credential(env, &token),
                 // Step-up is re-consent: the authorization server has no silent
                 // scope-expansion grant, so acquire the missing scopes with a
@@ -43,20 +56,25 @@ impl AuthProvider for PkceAuthProvider {
                 // below, rather than failing when stdio is not a TTY. Resolve
                 // per-env defaults only now (off the cached-token hot path) and
                 // request defaults ∪ already-granted ∪ required so step-up never
-                // drops previously-acquired scopes.
+                // drops previously-acquired scopes. A session that began
+                // exclusive stays narrow: no defaults, just granted ∪ required.
                 StepUp::Reauthenticate => {
-                    let union = union_scopes(&self.effective_scopes(env)?, &granted, required);
-                    let token = self.reauthenticate(env, &union).await?;
-                    ensure_granted(env, &token, required, &self.scope_hierarchy)?;
+                    let exclusive = token.exclusive_scopes;
+                    let union =
+                        login_scopes(exclusive, &granted, required, || self.effective_scopes(env))?;
+                    let token = self.reauthenticate(env, &union, exclusive).await?;
+                    ensure_granted(env, &token, &verify, &self.scope_hierarchy)?;
                     return self.bearer_credential(env, &token);
                 }
             }
         }
 
         // No usable token: authenticate once, requesting defaults ∪ required.
-        let union = union_scopes(&self.effective_scopes(env)?, &[], required);
-        let token = self.reauthenticate(env, &union).await?;
-        ensure_granted(env, &token, required, &self.scope_hierarchy)?;
+        let union = login_scopes(exclusive_login, &[], required, || {
+            self.effective_scopes(env)
+        })?;
+        let token = self.reauthenticate(env, &union, exclusive_login).await?;
+        ensure_granted(env, &token, &verify, &self.scope_hierarchy)?;
         self.bearer_credential(env, &token)
     }
 

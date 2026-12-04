@@ -4,13 +4,18 @@
 //! the verifier, the identity claims), and the lint against multiple inherent impls
 //! keeps the provider's methods in one place.
 
+use chrono::SecondsFormat;
 use serde_json::Value;
 
-use super::{
-    PkceAuthProvider, StoredToken, decode_jwt_claims, extract_identity, granted_scopes,
-    rfc3339_secs,
-};
+use super::{PkceAuthProvider, StoredToken, decode_jwt_claims, extract_identity, granted_scopes};
 use crate::{Credential, Result};
+
+/// Formats Unix seconds as RFC 3339, or an empty string when out of range.
+pub(super) fn rfc3339_secs(unix_seconds: i64) -> String {
+    chrono::DateTime::from_timestamp(unix_seconds, 0)
+        .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Secs, true))
+        .unwrap_or_default()
+}
 
 /// Builds the [`Credential`] handed to callers: [`build_credential`]
 /// with the token and expiry this provider's [`Bearer`] selects.

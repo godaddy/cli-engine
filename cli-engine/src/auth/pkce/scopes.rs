@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::StoredToken;
-use crate::{Result, error::CliCoreError};
+use crate::{Result, auth::require_named_scope, error::CliCoreError};
 
 #[derive(Debug, Deserialize)]
 pub(super) struct TokenResponse {
@@ -97,6 +97,43 @@ pub(super) fn union_scopes(
         }
     }
     union
+}
+
+/// The scopes an interactive login requests: `granted ∪ required`, preceded by
+/// the provider's default scopes unless the login is `exclusive`.
+///
+/// A login is exclusive when it asked for only its own scopes
+/// ([`ScopeMode::Exclusive`](crate::ScopeMode::Exclusive)) or continues a session
+/// that did, so a step-up cannot widen a deliberately narrow grant. `defaults`
+/// is only called for a non-exclusive login, since resolving it can read
+/// `environments.toml`.
+///
+/// An exclusive login that would request no real scope is refused (see
+/// [`require_named_scope`]).
+pub(super) fn login_scopes(
+    exclusive: bool,
+    granted: &[String],
+    required: &[String],
+    defaults: impl FnOnce() -> Result<Vec<String>>,
+) -> Result<Vec<String>> {
+    let defaults = if exclusive { Vec::new() } else { defaults()? };
+    let scopes = union_scopes(&defaults, granted, required);
+    if exclusive {
+        require_named_scope(&scopes)?;
+    }
+    Ok(scopes)
+}
+
+/// The scopes a request must actually find granted: `required` without the
+/// provider's always-requested scopes. Those are sent with every login but never
+/// checked, even when the caller also names one explicitly, because servers
+/// often leave them out of the scopes they report.
+pub(super) fn scopes_to_verify(required: &[String], always_requested: &[String]) -> Vec<String> {
+    required
+        .iter()
+        .filter(|scope| !always_requested.contains(scope))
+        .cloned()
+        .collect()
 }
 
 /// Reads the granted scopes from a JWT access token.
@@ -312,6 +349,7 @@ pub(super) async fn parse_token_response(
         expires_at,
         refresh_token: body.refresh_token,
         scopes,
+        exclusive_scopes: false,
         id_token: body.id_token,
         verified_claims: None,
         verified_audience: None,

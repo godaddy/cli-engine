@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::Dispatcher;
+use super::{Dispatcher, ScopeMode};
 use crate::{
     CliCoreError, CommandContext, CommandResult, CommandSpec, Credential, GroupSpec, HumanViewDef,
     Result, RuntimeCommandSpec, RuntimeGroupSpec, TableColumn, Tier,
@@ -151,15 +151,38 @@ pub fn auth_command_group(default_provider: &str, registered_names: &[String]) -
                         // `ArgAction::Append` requires a value, so a bare `--scope`
                         // is rejected rather than silently doing nothing.
                         .action(ArgAction::Append)
-                        .help("Additional OAuth scope to request (repeatable, one per flag)"),
+                        .help(
+                            "Additional OAuth scope to request (repeatable; also accepts \
+                             comma- or space-separated lists)",
+                        )
+                        .conflicts_with("only-scopes"),
+                )
+                .with_arg(
+                    Arg::new("only-scopes")
+                        .long("only-scopes")
+                        .value_name("SCOPE")
+                        // Same shape as `--scope`; `--only-scopes a --only-scopes b`.
+                        .action(ArgAction::Append)
+                        .help(
+                            "Request these OAuth scopes instead of the \
+                            provider's defaults (repeatable; also accepts comma- or \
+                            space-separated lists). The provider may still add scopes \
+                            it always requires",
+                        ),
                 ),
             async |context| {
                 let provider = string_arg(&context.args, "provider");
                 let env = env_arg(&context)?;
-                let scopes = string_vec_arg(&context.args, "scope");
+                let (scopes, mode) = login_scopes(&context.args)?;
                 serde_json::to_value(
-                    login_and_build_with_scopes(&context.middleware.auth, &provider, &env, &scopes)
-                        .await?,
+                    login_and_build_with_scope_mode(
+                        &context.middleware.auth,
+                        &provider,
+                        &env,
+                        &scopes,
+                        mode,
+                    )
+                    .await?,
                 )
                 .map(CommandResult::new)
                 .map_err(Into::into)
@@ -235,21 +258,47 @@ fn missing_env_error() -> CliCoreError {
     )
 }
 
-/// Reads a repeatable string argument as a `Vec<String>`, accepting either a
-/// JSON array (multiple values) or a single string.
-fn string_vec_arg(args: &serde_json::Map<String, Value>, name: &str) -> Vec<String> {
-    match args.get(name) {
-        // Drop empty strings: an empty scope token is never valid and only
-        // produces confusing auth-server errors.
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        Some(Value::String(value)) if !value.is_empty() => vec![value.clone()],
-        _ => Vec::new(),
+/// Reads `auth login`'s scope flags: `--only-scopes` selects
+/// [`ScopeMode::Exclusive`], otherwise `--scope` values are additive.
+///
+/// # Errors
+///
+/// `--only-scopes` was given without any non-empty value. Authorizing nothing
+/// is never intended, and silently falling back to the defaults would grant
+/// more than was asked for.
+fn login_scopes(args: &serde_json::Map<String, Value>) -> Result<(Vec<String>, ScopeMode)> {
+    if args.contains_key("only-scopes") {
+        let scopes = string_vec_arg(args, "only-scopes");
+        if scopes.is_empty() {
+            return Err(CliCoreError::message(
+                "--only-scopes needs at least one non-empty scope",
+            ));
+        }
+        return Ok((scopes, ScopeMode::Exclusive));
     }
+    Ok((string_vec_arg(args, "scope"), ScopeMode::Additive))
+}
+
+/// Reads a repeatable scope argument as a `Vec<String>`, accepting either a
+/// JSON array (one entry per occurrence) or a single string.
+///
+/// Each occurrence may hold several scopes separated by commas or whitespace,
+/// so `--scope a,b`, `--scope "a b"` and `--scope a --scope b` all mean the
+/// same. Splitting also trims, and empty or blank occurrences yield nothing: a
+/// padded or space-joined value kept whole would be sent as one scope and then
+/// fail the post-login check against what the server reports as granted.
+fn string_vec_arg(args: &serde_json::Map<String, Value>, name: &str) -> Vec<String> {
+    let occurrences: Vec<&str> = match args.get(name) {
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),
+        Some(Value::String(value)) => vec![value.as_str()],
+        _ => Vec::new(),
+    };
+    occurrences
+        .into_iter()
+        .flat_map(|value| value.split(|c: char| c == ',' || c.is_whitespace()))
+        .filter(|scope| !scope.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn provider_arg(default_provider: &str, registered_names: &[String]) -> Arg {
@@ -282,8 +331,27 @@ pub async fn login_and_build_with_scopes(
     env: &str,
     additional_scopes: &[String],
 ) -> Result<AuthLoginResult> {
+    login_and_build_with_scope_mode(
+        dispatcher,
+        provider,
+        env,
+        additional_scopes,
+        ScopeMode::Additive,
+    )
+    .await
+}
+
+/// Like [`login_and_build_with_scopes`], with an explicit [`ScopeMode`]
+/// (used by `auth login --only-scopes`).
+pub async fn login_and_build_with_scope_mode(
+    dispatcher: &Dispatcher,
+    provider: &str,
+    env: &str,
+    scopes: &[String],
+    mode: ScopeMode,
+) -> Result<AuthLoginResult> {
     let credential = dispatcher
-        .login_with_scopes(provider, env, additional_scopes)
+        .login_with_scope_mode(provider, env, scopes, mode)
         .await?;
     Ok(AuthLoginResult {
         provider: provider.to_owned(),
