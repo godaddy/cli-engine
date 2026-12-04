@@ -125,15 +125,23 @@ impl Dispatcher {
         mode: ScopeMode,
     ) -> Result<Credential> {
         let provider = self.get(name)?;
+        // A scope never contains whitespace (it delimits the OAuth `scope`
+        // parameter), so a string holding several is a list. Left whole it would
+        // be sent as several scopes but verified against none of them.
+        let scopes: Vec<String> = scopes
+            .iter()
+            .flat_map(|scope| scope.split_whitespace())
+            .map(str::to_owned)
+            .collect();
         // Before the logout below, so rejected input never costs a valid session.
         if mode == ScopeMode::Exclusive {
-            require_named_scope(scopes)?;
+            require_named_scope(&scopes)?;
         }
         if let Err(err) = provider.logout(env).await {
             tracing::debug!(provider = name, error = %err, "ignoring logout error before login");
         }
         let mut meta = CommandMeta::default();
-        meta.set_scopes(scopes.to_vec());
+        meta.set_scopes(scopes);
         meta.set_scope_mode(mode);
         meta.set_explicit_login();
         let req = CredentialRequest::new(env, "", "", &meta);

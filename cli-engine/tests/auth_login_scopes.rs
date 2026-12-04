@@ -204,3 +204,91 @@ async fn a_named_exclusive_login_logs_out_then_requests_once() {
     assert_eq!(*logouts.lock().expect("lock"), 1);
     assert_eq!(*seen.lock().expect("lock"), vec![(scopes(&["a"]), true)]);
 }
+
+/// Every spelling of the same list reaches the provider as the same scopes, with
+/// padding and separators stripped, for both flags.
+#[tokio::test]
+async fn scope_flags_accept_commas_spaces_and_padding() {
+    let spellings: [&[&str]; 6] = [
+        &["a,b"],
+        &["a b"],
+        &["a, b"],
+        &[" a ", "  b"],
+        &["a", "b"],
+        &["a,", ",b", " "],
+    ];
+    for flag in ["--scope", "--only-scopes"] {
+        for values in spellings {
+            let (cli, seen) = cli_with_recorder();
+            let mut argv = vec!["my-cli", "auth", "login", "--env", "prod"];
+            for value in values {
+                argv.push(flag);
+                argv.push(value);
+            }
+            argv.extend(["--output", "json"]);
+
+            let output = cli.run(argv).await;
+
+            assert_eq!(
+                output.exit_code, 0,
+                "{flag} {values:?}: {}",
+                output.rendered
+            );
+            let exclusive = flag == "--only-scopes";
+            assert_eq!(
+                *seen.lock().expect("lock"),
+                vec![(scopes(&["a", "b"]), exclusive)],
+                "{flag} {values:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_scopes_made_of_separators_alone_is_rejected() {
+    for blank in [",", " , ,", ",,"] {
+        let (cli, seen) = cli_with_recorder();
+        let output = cli
+            .run([
+                "my-cli",
+                "auth",
+                "login",
+                "--env",
+                "prod",
+                "--only-scopes",
+                blank,
+                "--output",
+                "json",
+            ])
+            .await;
+
+        assert_ne!(output.exit_code, 0, "{blank:?}");
+        assert!(seen.lock().expect("lock").is_empty(), "{blank:?}");
+    }
+}
+
+/// A library caller passing a whitespace-joined string means a list. Left whole
+/// it would be requested as several scopes but verified as one that can never
+/// be granted.
+#[tokio::test]
+async fn a_whitespace_joined_scope_string_is_split_for_library_callers() {
+    let provider = RecordingProvider::default();
+    let seen = Arc::clone(&provider.seen);
+    let mut dispatcher = Dispatcher::new();
+    dispatcher.register(Arc::new(provider));
+
+    dispatcher
+        .login_with_scope_mode(
+            "primary",
+            "prod",
+            &scopes(&[" a  b", "c\t"]),
+            ScopeMode::Exclusive,
+        )
+        .await
+        .expect("login");
+
+    assert_eq!(
+        *seen.lock().expect("lock"),
+        vec![(scopes(&["a", "b", "c"]), true)]
+    );
+}

@@ -151,7 +151,10 @@ pub fn auth_command_group(default_provider: &str, registered_names: &[String]) -
                         // `ArgAction::Append` requires a value, so a bare `--scope`
                         // is rejected rather than silently doing nothing.
                         .action(ArgAction::Append)
-                        .help("Additional OAuth scope to request (repeatable, one per flag)")
+                        .help(
+                            "Additional OAuth scope to request (repeatable; also accepts \
+                             comma- or space-separated lists)",
+                        )
                         .conflicts_with("only-scopes"),
                 )
                 .with_arg(
@@ -162,8 +165,9 @@ pub fn auth_command_group(default_provider: &str, registered_names: &[String]) -
                         .action(ArgAction::Append)
                         .help(
                             "Request these OAuth scopes instead of the \
-                            provider's defaults (repeatable, one per flag). The \
-                            provider may still add scopes it always requires",
+                            provider's defaults (repeatable; also accepts comma- or \
+                            space-separated lists). The provider may still add scopes \
+                            it always requires",
                         ),
                 ),
             async |context| {
@@ -275,21 +279,26 @@ fn login_scopes(args: &serde_json::Map<String, Value>) -> Result<(Vec<String>, S
     Ok((string_vec_arg(args, "scope"), ScopeMode::Additive))
 }
 
-/// Reads a repeatable string argument as a `Vec<String>`, accepting either a
-/// JSON array (multiple values) or a single string.
+/// Reads a repeatable scope argument as a `Vec<String>`, accepting either a
+/// JSON array (one entry per occurrence) or a single string.
+///
+/// Each occurrence may hold several scopes separated by commas or whitespace,
+/// so `--scope a,b`, `--scope "a b"` and `--scope a --scope b` all mean the
+/// same. Splitting also trims, and empty or blank occurrences yield nothing: a
+/// padded or space-joined value kept whole would be sent as one scope and then
+/// fail the post-login check against what the server reports as granted.
 fn string_vec_arg(args: &serde_json::Map<String, Value>, name: &str) -> Vec<String> {
-    match args.get(name) {
-        // Drop empty and whitespace-only strings: such a scope token is never
-        // valid and only produces confusing auth-server errors.
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(Value::as_str)
-            .filter(|value| !value.trim().is_empty())
-            .map(str::to_owned)
-            .collect(),
-        Some(Value::String(value)) if !value.trim().is_empty() => vec![value.clone()],
+    let occurrences: Vec<&str> = match args.get(name) {
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),
+        Some(Value::String(value)) => vec![value.as_str()],
         _ => Vec::new(),
-    }
+    };
+    occurrences
+        .into_iter()
+        .flat_map(|value| value.split(|c: char| c == ',' || c.is_whitespace()))
+        .filter(|scope| !scope.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn provider_arg(default_provider: &str, registered_names: &[String]) -> Arg {
