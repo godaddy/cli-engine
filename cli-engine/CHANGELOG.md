@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.10](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.9...cli-engine-v0.10.10) (2026-12-04)
+
+
+### Features
+
+* **auth:** add --only-scopes and always-requested scopes ([#155](https://github.com/godaddy/cli-engine/issues/155)) ([950f03f](https://github.com/godaddy/cli-engine/commit/950f03f342b1d620bb91c556604a72f78819940e))
+
 ## [0.10.9](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.8...cli-engine-v0.10.9) (2026-12-03)
 
 
