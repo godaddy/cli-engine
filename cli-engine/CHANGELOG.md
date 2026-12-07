@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.11](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.10...cli-engine-v0.10.11) (2026-12-07)
+
+
+### Features
+
+* **interactivity:** let a command word its prompts and skip the missing-argument warning ([#148](https://github.com/godaddy/cli-engine/issues/148)) ([ec73250](https://github.com/godaddy/cli-engine/commit/ec7325051e57f8585574b5581b788635c5950c01))
+
 ## [0.10.10](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.9...cli-engine-v0.10.10) (2026-12-04)
 
 
