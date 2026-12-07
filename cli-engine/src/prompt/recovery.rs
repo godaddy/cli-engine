@@ -15,9 +15,9 @@ use crate::error::CliCoreError;
 ///
 /// A text answer is checked against the argument's own value parser, so a
 /// value clap would reject is explained and asked again instead of failing the
-/// re-parse. A guided command ([`PromptOptions::guided`]) is greeted with a
-/// neutral line instead of a missing-argument warning, since being asked is the
-/// expected path for it. Each question uses the text set with
+/// re-parse. A guided command ([`PromptOptions::guided`]) prints no
+/// missing-argument warning and goes straight to its first question, since
+/// being asked is the expected path for it. Each question uses the text set with
 /// [`CommandSpec::with_arg_prompt`](crate::CommandSpec::with_arg_prompt) when
 /// there is one, and the argument's `--help` sentence otherwise.
 ///
