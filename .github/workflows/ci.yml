@@ -105,7 +105,9 @@ jobs:
         if: matrix.once
         run: ./cli-engine/scripts/check-module-size.sh
 
+      # deny.toml checks every feature at once, so one leg is enough.
       - name: Audit dependencies (advisories, licenses, bans, sources)
+        if: matrix.once
         uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
         with:
           command: check
