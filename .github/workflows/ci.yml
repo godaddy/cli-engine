@@ -35,6 +35,7 @@ jobs:
               - "Cargo.toml"
               - "Cargo.lock"
               - "rust-toolchain.toml"
+              - "deny.toml"
               - ".github/workflows/ci.yml"
 
   # One leg per feature profile a downstream CLI builds with, so a change that
