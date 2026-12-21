@@ -76,7 +76,7 @@ struct Document {
 ///
 /// Share one [`OidcDiscovery`] (it is meant to be held in an [`Arc`](std::sync::Arc))
 /// between [`PkceAuthProvider::with_oidc_discovery`](super::PkceAuthProvider::with_oidc_discovery)
-/// and, with the `id-token-verify` feature, `JwksVerifier::from_discovery`, so the
+/// and `JwksVerifier::from_discovery`, so the
 /// document is fetched once per process however many things need it. A successful
 /// fetch is kept for the life of the value; a failed one is not, so the next
 /// caller tries again.

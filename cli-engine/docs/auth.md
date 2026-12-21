@@ -287,8 +287,7 @@ An `auth_url` or `token_url` set for an environment, in `environments.toml` or t
 wins for that environment: it is an explicit override of the provider's own, and an endpoint set that way is not
 fetched. The `auth_url` and `token_url` given to `PkceAuthProvider::new` are ignored under discovery.
 
-With the `id-token-verify` feature, `JwksVerifier::from_discovery` takes its issuer and key-set URL from the same
-`OidcDiscovery`. Pass the same `Arc` to both so the document is fetched once:
+`JwksVerifier::from_discovery` takes its issuer and key-set URL from the same `OidcDiscovery`. Pass the same `Arc` to both so the document is fetched once:
 
 ```rust,ignore
 let discovery = Arc::new(OidcDiscovery::new("https://idp.example.com")?);
@@ -320,7 +319,7 @@ Reasons are shown to users and logged, so an implementation must never put the t
 
 #### JwksVerifier
 
-`JwksVerifier` is a ready-made verifier for an OIDC provider that publishes its keys as a JSON Web Key Set. It needs the `id-token-verify` Cargo feature, and a `jsonwebtoken` backend (below).
+`JwksVerifier` is a ready-made verifier for an OIDC provider that publishes its keys as a JSON Web Key Set. It is part of the `pkce-auth` feature and needs no other setup.
 
 ```rust
 use std::sync::Arc;
@@ -348,16 +347,7 @@ It checks the signature against the key the token names in `kid`, and the `iss`,
 - The key-set URL must be `https` on the issuer's host with no port or credentials, and redirects are not followed, so a poisoned URL cannot send the fetch elsewhere. `JwksVerifier::new` rejects anything else.
 - A fetch is bounded to 15 seconds, and the command's `--timeout` bounds the whole command.
 
-The program must enable exactly one `jsonwebtoken` signature backend itself:
-
-```toml
-[dependencies]
-cli-engine = { version = "...", features = ["id-token-verify"] }
-jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] } # or "aws_lc_rs"
-```
-
-`id-token-verify` does not choose one for you, deliberately. `jsonwebtoken` keeps its backend in a process-wide global and panics on the first token it decodes anywhere in the process, not only in this crate, when no backend is enabled or when both are. A backend chosen here would break any program that
-already uses the other one. If a program enables none, the first verification panics with a message from `jsonwebtoken` saying so; if it enables both, the same happens unless it first calls `jsonwebtoken::crypto::CryptoProvider::install_default`. The two backends accept the same algorithms, so which one to use is a build-size and policy choice rather than a behavioral one.
+`JwksVerifier` uses `jsonwebtoken` internally. If your program uses `jsonwebtoken` directly and installs its own default crypto provider, do so before creating the first `JwksVerifier`. Otherwise, `CryptoProvider::install_default` returns an error because `cli-engine` will have already selected the `aws-lc-rs` provider.
 
 ### Environment Variable Overrides
 
@@ -577,6 +567,10 @@ let project: serde_json::Value = client.get("/v1/projects/project-1").await?;
 Non-2xx responses are parsed into [`cli_engine::transport::Error`](../src/transport/mod.rs). The
 transport error implements `DetailedError`, so rendering through `cli_engine` preserves its `code`,
 `system`, and `request_id` fields in the output envelope.
+
+## Crypto Backend
+
+`cli-engine` standardizes on `aws-lc-rs`. TLS uses it through `reqwest`'s `rustls` feature, and `JwksVerifier` uses it through `jsonwebtoken`, so a program gets one crypto library and chooses nothing. A program that builds its own `rustls` configuration should use the `aws-lc-rs` provider too: linking `ring` as well compiles a second crypto library into the binary, and `rustls` then needs the provider selected explicitly wherever a configuration is built.
 
 ## Scope Boundary
 
