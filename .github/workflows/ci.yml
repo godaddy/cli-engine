@@ -113,18 +113,19 @@ jobs:
         with:
           command: check
 
-      # cli-engine depends on the new cli-engine-macros crate (path + version
-      # dependency), which isn't on crates.io until its first real release
-      # (see release.yml) — until then, the dry run can't resolve it, which
-      # is expected and not a real publish problem. Tolerate specifically
-      # that failure; anything else still fails the check.
+      # cli-engine depends on cli-engine-macros. A dry run can't resolve a
+      # macros version that hasn't been published yet.
       - name: Publish dry run
         if: matrix.once
         run: |
           if ! output=$(cargo publish --dry-run -p cli-engine 2>&1); then
             echo "$output"
+            macros_version=$(cargo metadata --no-deps --format-version 1 \
+              | jq -r '.packages[] | select(.name == "cli-engine-macros") | .version')
             if echo "$output" | grep -q 'no matching package named `cli-engine-macros` found'; then
               echo "cli-engine-macros isn't on crates.io yet (expected pre-first-release); not a real dry-run failure"
+            elif echo "$output" | grep -qF "failed to select a version for the requirement \`cli-engine-macros = \"^${macros_version}\"\`"; then
+              echo "cli-engine-macros ${macros_version} isn't on crates.io yet (published first by release.yml); not a real dry-run failure"
             else
               exit 1
             fi
