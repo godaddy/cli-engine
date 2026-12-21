@@ -16,14 +16,6 @@ ignore = [
     # vulnerabilities without failing on this advisory. Remove the entry once
     # chrono is replaced (jiff or time).
     { id = "RUSTSEC-2026-0543", reason = "unmaintained, no fix available; replace chrono before removing" },
-
-    # The three below come from the `rust_crypto` backend of jsonwebtoken, which
-    # is only a dev-dependency (cli-engine/Cargo.toml) used by the tests. It is
-    # not part of the published crate or of any consumer's build. rsa has no
-    # fixed release. Remove the entries once the tests no longer use rust_crypto.
-    { id = "RUSTSEC-2023-0071", reason = "rsa via the jsonwebtoken rust_crypto dev-dependency; tests only" },
-    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint via the jsonwebtoken rust_crypto dev-dependency; tests only" },
-    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek via the jsonwebtoken rust_crypto dev-dependency; tests only" },
 ]
 
 [licenses]

@@ -77,9 +77,8 @@ mod enumerate;
 #[cfg(test)]
 mod enumerate_tests;
 mod http_fetch;
-#[cfg(feature = "id-token-verify")]
 mod jwks;
-#[cfg(all(test, feature = "id-token-verify"))]
+#[cfg(test)]
 mod jwks_tests;
 #[cfg(test)]
 mod loopback;
@@ -104,7 +103,6 @@ use callback_server::{
     random_state, wait_for_callback,
 };
 pub use discovery::{OidcDiscovery, OidcEndpoints};
-#[cfg(feature = "id-token-verify")]
 pub use jwks::JwksVerifier;
 use oauth_config::OAuthSection;
 use redirect::{REDIRECT_PORT_DEFAULT, RedirectPort};
@@ -486,8 +484,7 @@ impl PkceAuthProvider {
     /// error, and nothing is stored.
     ///
     /// Share the same [`OidcDiscovery`] with the id_token verifier
-    /// (`JwksVerifier::from_discovery`, with the `id-token-verify` feature) so the
-    /// document is fetched once.
+    /// (`JwksVerifier::from_discovery`) so the document is fetched once.
     #[must_use]
     pub fn with_oidc_discovery(mut self, discovery: Arc<OidcDiscovery>) -> Self {
         self.discovery = Some(discovery);
