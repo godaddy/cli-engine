@@ -905,3 +905,15 @@ async fn nothing_is_fetched_for_a_token_that_needs_no_keys() {
         "a malformed token is rejected before any fetch"
     );
 }
+
+/// A smoke test only: with a single backend enabled, `jsonwebtoken` resolves its
+/// provider from Cargo features, so this cannot tell whether the fallback in
+/// `ensure_crypto_provider` ran. The both-backends case needs a second
+/// `jsonwebtoken` backend in the build, which would bring `rsa` back into the tree.
+#[tokio::test]
+async fn creating_verifiers_leaves_a_crypto_provider_set() {
+    for _ in 0..2 {
+        JwksVerifier::new(ISSUER, "https://idp.example.com/keys").expect("verifier");
+    }
+    assert!(jsonwebtoken::crypto::CryptoProvider::try_get_default().is_some());
+}

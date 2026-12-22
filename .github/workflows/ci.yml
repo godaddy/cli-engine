@@ -43,9 +43,7 @@ jobs:
   # code, say) fails here and names the profile. Features are additive, so these
   # are the profiles in use rather than every combination:
   #   default         - what a CLI gets when it enables nothing
-  #   pkce-auth       - what gddy enables
-  #   id-token-verify - what gdx will enable (DEVEX-1446) once its Okta login
-  #                     moves onto PkceAuthProvider; it implies pkce-auth
+  #   pkce-auth       - what gddy and gdx enable
   rust-checks:
     name: Rust (${{ matrix.profile }})
     needs: changes
@@ -67,9 +65,6 @@ jobs:
             once: true
           - profile: pkce-auth
             features: "--features pkce-auth"
-            once: false
-          - profile: id-token-verify
-            features: "--features id-token-verify"
             once: false
     steps:
       - name: Checkout

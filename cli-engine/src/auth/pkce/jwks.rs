@@ -3,7 +3,9 @@
 
 use async_trait::async_trait;
 use jsonwebtoken::{
-    Algorithm, DecodingKey, Validation, decode, decode_header,
+    Algorithm, DecodingKey, Validation,
+    crypto::CryptoProvider,
+    decode, decode_header,
     errors::ErrorKind,
     jwk::{Jwk, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse},
 };
@@ -16,6 +18,18 @@ use super::{
     OidcDiscovery, http_fetch,
     verify::{IdTokenVerifier, VerifiedIdToken, VerifyError},
 };
+
+/// Makes sure `jsonwebtoken` has a signature backend, so verifying never panics.
+///
+/// `jsonwebtoken` resolves its backend from its own Cargo features and finds none
+/// when two are enabled, which another crate in the program can cause. An
+/// already-installed provider is left alone, and losing a race to another installer
+/// is fine: either way a provider is set.
+fn ensure_crypto_provider() {
+    if CryptoProvider::try_get_default().is_none() {
+        let _ = jsonwebtoken::crypto::aws_lc::DEFAULT_PROVIDER.install_default();
+    }
+}
 
 /// Largest key set accepted, so a hostile or broken endpoint cannot make the CLI
 /// buffer an unbounded response: the body is read incrementally and abandoned once
@@ -57,24 +71,18 @@ const ALLOWED_ALGORITHMS: [Algorithm; 8] = [
 /// credentials, and redirects are never followed, so a poisoned URL cannot send
 /// the fetch elsewhere.
 ///
-/// Requires the `id-token-verify` feature, and a `jsonwebtoken` signature
-/// backend that the program enables itself: exactly one of `jsonwebtoken`'s
-/// `rust_crypto` or `aws_lc_rs` features.
+/// Signatures are checked with `aws-lc-rs`, which `cli-engine` already links for TLS,
+/// so a program needs no setup beyond the `pkce-auth` feature.
 ///
-/// This crate does not pick one on purpose. `jsonwebtoken` keeps its backend in a
-/// process-wide global, and it panics, on the first token it decodes anywhere in
-/// the process, when no backend is enabled or when both are. A backend chosen
-/// here would therefore break any program that already uses the other. If the
-/// program enables none, the first verification panics with a message from
-/// `jsonwebtoken` saying so.
+/// `JwksVerifier` uses `jsonwebtoken` internally. If your program uses `jsonwebtoken`
+/// directly and installs its own default crypto provider, do so before creating the
+/// first `JwksVerifier`. Otherwise, `CryptoProvider::install_default` returns an
+/// error because `cli-engine` will have already selected the `aws-lc-rs` provider.
 ///
 /// To take the issuer and key-set URL from an OIDC discovery document instead,
 /// see [`from_discovery`](Self::from_discovery).
 ///
 /// # Examples
-///
-/// With `jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }`
-/// (or `aws_lc_rs`) in the program's own `Cargo.toml`:
 ///
 /// ```
 /// use std::sync::Arc;
@@ -167,6 +175,7 @@ impl JwksVerifier {
     }
 
     fn build(issuer: String, key_set: KeySetSource) -> crate::Result<Self> {
+        ensure_crypto_provider();
         let client = http_fetch::client().map_err(|err| {
             crate::error::CliCoreError::message(format!(
                 "id_token verifier: could not build an HTTP client: {err}"

@@ -4,8 +4,7 @@
 //! Without a verifier the provider decodes id_token claims without checking
 //! anything about them, which is fine for display but not for a decision such as
 //! authorization. [`IdTokenVerifier`] is the hook for a consumer that needs the
-//! claims to be authentic; `JwksVerifier` (feature `id-token-verify`) is a ready-made
-//! implementation.
+//! claims to be authentic; `JwksVerifier` is a ready-made implementation.
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
