@@ -11,6 +11,7 @@ use super::Envelope;
 mod body;
 mod columns;
 mod footer;
+mod sanitize;
 #[cfg(test)]
 mod tests;
 mod value_format;
@@ -20,6 +21,7 @@ use footer::{
     append_cursor_summary, append_next_actions, append_pagination_summary, append_render_notes,
     append_warnings,
 };
+use sanitize::neutralize_block_owned;
 
 pub(crate) use columns::terminal_width;
 
@@ -400,7 +402,7 @@ pub(crate) fn render_human_with_registry_selected(
     fields_explicit: bool,
 ) -> String {
     if let Some(error) = &envelope.error {
-        return format!("Error: {}\n", error.message);
+        return neutralize_block_owned(format!("Error: {}\n", error.message));
     }
     if let Some(data) = &envelope.data
         && let Some(custom) = registry.custom(schema_id)
@@ -408,7 +410,9 @@ pub(crate) fn render_human_with_registry_selected(
         let mut output = custom.render(data);
         append_warnings(&mut output, &envelope.warnings);
         append_next_actions(&mut output, &envelope.next_actions);
-        return output;
+        // A custom renderer builds its own text, so it gets the same final
+        // pass as the built-in renderers.
+        return neutralize_block_owned(output);
     }
     match registry.columns(schema_id) {
         Some(columns) => {
@@ -455,6 +459,23 @@ fn select_columns(columns: &[TableColumn], fields: &str) -> Vec<TableColumn> {
 /// truncation for these columns.
 #[must_use]
 pub(crate) fn render_human_with_view(
+    envelope: &Envelope,
+    columns: Option<&[TableColumn]>,
+    fields: &str,
+    fields_explicit: bool,
+) -> String {
+    // Cells, headers and footer lines are neutralized as they are built, which
+    // keeps layout correct; this last pass guarantees nothing a terminal would
+    // act on survives in any section, including error text.
+    neutralize_block_owned(render_human_unchecked(
+        envelope,
+        columns,
+        fields,
+        fields_explicit,
+    ))
+}
+
+fn render_human_unchecked(
     envelope: &Envelope,
     columns: Option<&[TableColumn]>,
     fields: &str,

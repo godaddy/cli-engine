@@ -4,6 +4,7 @@ use std::io::IsTerminal;
 use serde_json::Value;
 
 use super::TableColumn;
+use super::sanitize::neutralize_inline;
 use super::value_format::resolve_field_path;
 
 /// Space between adjacent rendered columns. Must match the gutter
@@ -42,7 +43,12 @@ pub(crate) fn dynamic_columns(
         keys.sort();
         return keys
             .into_iter()
-            .map(|key| TableColumn::new(key.clone(), key))
+            .map(|key| {
+                // Keys come from the response, so the header must not carry
+                // raw control characters; the field path stays exact.
+                let header = neutralize_inline(&key).into_owned();
+                TableColumn::new(key, header)
+            })
             .collect();
     }
     let mut seen = BTreeSet::new();
@@ -50,7 +56,7 @@ pub(crate) fn dynamic_columns(
         .split(',')
         .map(str::trim)
         .filter(|part| !part.is_empty() && seen.insert(*part))
-        .map(|field| TableColumn::new(field, field))
+        .map(|field| TableColumn::new(field, neutralize_inline(field)))
         .collect()
 }
 

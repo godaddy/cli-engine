@@ -4,5 +4,6 @@ mod footer;
 mod hide_when_empty;
 mod nested;
 mod registry;
+mod sanitize;
 mod value_format;
 mod width_fitting;

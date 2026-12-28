@@ -1,5 +1,6 @@
 use serde_json::Value;
 
+use super::sanitize::{neutralize_block, neutralize_inline};
 use crate::output::PaginationMeta;
 
 /// Resolves a column's (possibly dotted) field path against an object,
@@ -89,19 +90,34 @@ pub(crate) fn is_nestable(value: &Value) -> bool {
         || matches!(value, Value::Array(items) if items.iter().all(Value::is_object))
 }
 
+/// Renders `value` as single-line text for a table cell or a `header: value`
+/// pair. Characters a terminal would act on, line breaks included, are shown as
+/// visible escapes.
 pub(crate) fn format_value(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::Bool(true) => "yes".to_owned(),
         Value::Bool(false) => "no".to_owned(),
         Value::Number(number) => format_number(number),
-        Value::String(value) => value.clone(),
+        Value::String(value) => neutralize_inline(value).into_owned(),
         Value::Array(items) => items
             .iter()
             .map(format_value)
             .collect::<Vec<_>>()
             .join(", "),
-        Value::Object(_) => serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned()),
+        Value::Object(_) => {
+            neutralize_inline(&serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned()))
+                .into_owned()
+        }
+    }
+}
+
+/// Like [`format_value`], but a string keeps its line breaks and tabs: for a
+/// lone scalar result, where the text's own layout is the output.
+pub(crate) fn format_scalar(value: &Value) -> String {
+    match value {
+        Value::String(text) => neutralize_block(text).into_owned(),
+        other => format_value(other),
     }
 }
 
@@ -110,11 +126,11 @@ pub(crate) fn format_plain_value(value: &Value) -> String {
         Value::Null => "<nil>".to_owned(),
         Value::Bool(value) => value.to_string(),
         Value::Number(number) => format_number(number),
-        Value::String(value) => value.clone(),
+        Value::String(value) => neutralize_block(value).into_owned(),
         Value::Array(items) => {
             let values = items
                 .iter()
-                .map(format_plain_value)
+                .map(|item| neutralize_inline(&format_plain_value(item)).into_owned())
                 .collect::<Vec<_>>()
                 .join(" ");
             format!("[{values}]")
@@ -128,7 +144,10 @@ pub(crate) fn format_plain_value(value: &Value) -> String {
             let object = pairs
                 .into_iter()
                 .collect::<serde_json::Map<String, Value>>();
-            serde_json::to_string(&Value::Object(object)).unwrap_or_else(|_| "{}".to_owned())
+            neutralize_block(
+                &serde_json::to_string(&Value::Object(object)).unwrap_or_else(|_| "{}".to_owned()),
+            )
+            .into_owned()
         }
     }
 }

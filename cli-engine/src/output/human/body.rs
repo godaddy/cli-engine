@@ -5,9 +5,10 @@ use super::columns::{
     fit_column_widths, object_columns_with_values,
 };
 use super::footer::{SummaryStyle, cursor_summary_text, pagination_summary_text};
+use super::sanitize::neutralize_inline;
 use super::value_format::{
-    format_plain_value, format_value, indent_block, is_nestable, resolve_field_parent,
-    resolve_field_path, resolve_nested_pagination, truncate,
+    format_plain_value, format_scalar, format_value, indent_block, is_nestable,
+    resolve_field_parent, resolve_field_path, resolve_nested_pagination, truncate,
 };
 use super::{Alignment, RenderNotes, TableColumn};
 use crate::output::{CursorMeta, PaginationMeta};
@@ -62,7 +63,7 @@ pub(super) fn render_data_body(
                 }
             }
             Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
-                (format!("{}\n", format_value(data)), RenderNotes::default())
+                (format!("{}\n", format_scalar(data)), RenderNotes::default())
             }
         };
     }
@@ -345,7 +346,10 @@ pub(crate) fn render_array(
 fn render_array_lines(items: &[Value]) -> String {
     let mut out = String::new();
     for item in items {
-        out.push_str(&format!("{}\n", format_plain_value(item)));
+        out.push_str(&format!(
+            "{}\n",
+            neutralize_inline(&format_plain_value(item))
+        ));
     }
     out
 }
