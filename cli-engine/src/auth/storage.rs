@@ -7,7 +7,7 @@
 //! for tests, or to disable the system keychain on machines where it is
 //! unavailable (headless Linux, WSL).
 //!
-//! Backends map one-to-one onto [`CredentialStore`](crate::config::CredentialStore) modes:
+//! Backends map one-to-one onto [`CredentialStore`] modes:
 //!
 //! - [`FileStorage`] — unencrypted JSON under the config base directory. Always
 //!   available; needs no system dependencies.
@@ -19,7 +19,7 @@
 //!   keychain backend is unavailable (requires `pkce-auth`).
 //!
 //! [`default_storage`] picks a backend from the resolved
-//! [`CredentialStore`](crate::config::CredentialStore) mode (CLI flag, env var,
+//! [`CredentialStore`] mode (CLI flag, env var,
 //! config file, or the `Auto` default); see [`crate::config`].
 
 use std::sync::Arc;
