@@ -20,7 +20,7 @@
 //!   [`ValueSource`]) use that *same* representation so they merge with the
 //!   file layer key-by-key with no translation between "code-supplied" and
 //!   "file-supplied" shapes, and so a field's default conversion
-//!   ([`default_from_toml`](crate::env_config::default_from_toml)) can lean on `toml::Value`'s own
+//!   ([`default_from_toml`]) can lean on `toml::Value`'s own
 //!   `serde::Deserialize` impl — a TOML array becomes a `Vec<String>`
 //!   natively, a TOML table becomes a nested struct, with no per-field
 //!   stringly-typed detour.

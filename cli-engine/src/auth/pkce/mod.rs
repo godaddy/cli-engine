@@ -19,7 +19,7 @@
 //!   On Unix a file that is a symlink, is owned by someone else, or is accessible
 //!   to group or others is not read, and the next login replaces it.
 //!
-//! See [`CredentialStore`](crate::config::CredentialStore). A backend can also be
+//! See [`CredentialStore`]. A backend can also be
 //! injected directly with
 //! [`PkceAuthProvider::with_storage`](crate::auth::pkce::PkceAuthProvider::with_storage)
 //! or forced with
