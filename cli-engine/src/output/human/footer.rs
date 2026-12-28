@@ -1,6 +1,7 @@
 use std::{borrow::Cow, collections::HashMap};
 
 use super::RenderNotes;
+use super::sanitize::neutralize_inline;
 use crate::cli::quote_pagination_value;
 use crate::output::{CursorMeta, NextAction, NextActionParam, PaginationMeta};
 
@@ -225,7 +226,7 @@ pub(super) fn append_warnings(out: &mut String, warnings: &[String]) {
     out.push_str("\nWarnings:\n");
     for warning in warnings {
         out.push_str("  ");
-        out.push_str(warning);
+        out.push_str(&neutralize_inline(warning));
         out.push('\n');
     }
 }
@@ -245,7 +246,7 @@ pub(super) fn append_next_actions(out: &mut String, actions: &[NextAction]) {
         out.push_str("  ");
         out.push_str(&substitute_known_params(&action.command, &action.params));
         out.push_str("\n      ");
-        out.push_str(&action.description);
+        out.push_str(&neutralize_inline(&action.description));
         out.push('\n');
     }
 }
@@ -266,7 +267,7 @@ fn substitute_known_params<'cmd>(
         if let Some(value) = &param.value {
             let placeholder = format!("<{key}>");
             if command.contains(&placeholder) {
-                command = Cow::Owned(command.replace(&placeholder, value));
+                command = Cow::Owned(command.replace(&placeholder, &neutralize_inline(value)));
             }
         }
     }
