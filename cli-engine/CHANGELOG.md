@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.12](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.11...cli-engine-v0.10.12) (2026-12-28)
+
+
+### Bug Fixes
+
+* **output:** show terminal control characters as visible escapes in human output ([#163](https://github.com/godaddy/cli-engine/issues/163)) ([4e40b64](https://github.com/godaddy/cli-engine/commit/4e40b648807e013919ccfd45507c4f6a56362897))
+
+
+### Miscellaneous
+
+* **rust:** bump pinned toolchain to 1.101.0 ([#161](https://github.com/godaddy/cli-engine/issues/161)) ([f5d91bc](https://github.com/godaddy/cli-engine/commit/f5d91bc6de079d4999cf8a93c171120f6352574c))
+
 ## [0.10.11](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.10...cli-engine-v0.10.11) (2026-12-21)
 
 
