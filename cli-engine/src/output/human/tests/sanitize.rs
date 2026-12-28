@@ -77,15 +77,18 @@ fn a_newline_in_a_cell_cannot_forge_a_row() {
 }
 
 #[test]
-fn key_value_values_are_neutralized() {
+fn key_value_values_lose_control_characters_but_keep_their_lines() {
     let columns = [TableColumn::new("note", "Note")];
     let out = preview_human_view(
-        json!({"note": format!("a\nStatus: ok\n{HOSTILE}")}),
+        json!({"note": format!("first\n  second\n{HOSTILE}")}),
         &columns,
     );
 
     assert_terminal_safe(&out);
-    assert_eq!(out.lines().filter(|l| l.starts_with("Status")).count(), 0);
+    assert!(
+        out.starts_with("Note: first\n  second\nGET /\\u{1b}]0;pwned"),
+        "{out}"
+    );
 }
 
 #[test]
