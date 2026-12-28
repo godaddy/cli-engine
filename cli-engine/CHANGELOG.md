@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.13](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.12...cli-engine-v0.10.13) (2026-12-28)
+
+
+### Bug Fixes
+
+* **output:** keep line breaks in multi-line key/value output ([#164](https://github.com/godaddy/cli-engine/issues/164)) ([1279a30](https://github.com/godaddy/cli-engine/commit/1279a30fa23eab2d6a3a8df0edfe2bbcf75309a5))
+
 ## [0.10.12](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.11...cli-engine-v0.10.12) (2026-12-28)
 
 
