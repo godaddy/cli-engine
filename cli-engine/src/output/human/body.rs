@@ -298,7 +298,9 @@ pub(crate) fn render_object_with_columns(
                 );
             }
             (_, value) => {
-                let value_str = value.map_or_else(String::new, format_value);
+                // A property's text may span lines (an HTML snippet, a note), so
+                // line breaks stay; a table cell, by contrast, must stay on one line.
+                let value_str = value.map_or_else(String::new, format_scalar);
                 out.push_str(&format!("{}: {value_str}\n", column.header));
             }
         }
