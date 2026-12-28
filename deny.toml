@@ -24,6 +24,12 @@ ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa via the jsonwebtoken rust_crypto dev-dependency; tests only" },
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint via the jsonwebtoken rust_crypto dev-dependency; tests only" },
     { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek via the jsonwebtoken rust_crypto dev-dependency; tests only" },
+
+    # zbus 4.4.0 (D-Bus client, via keyring's secret-service backend on Linux) is
+    # affected, but keyring 3.6.3 and secret-service 4.0.0 both require `zbus ^4`,
+    # so the patched zbus 5 cannot be selected. The only fix upstream is the
+    # keyring 5.0.0 pre-release. Remove the entry once keyring moves to zbus 5.
+    { id = "RUSTSEC-2026-0724", reason = "zbus 4 pinned by keyring 3.6 / secret-service 4; no compatible fix yet" },
 ]
 
 [licenses]
