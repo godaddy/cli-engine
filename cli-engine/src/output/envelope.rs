@@ -119,7 +119,8 @@ impl NextActionParam {
     ///
     /// Write the placeholder bare in the command template (`get <id>`, not
     /// `get "<id>"`). A placeholder inside quotes in the template is left as
-    /// literal text, since the quoted value could not stay one safe argument.
+    /// literal text, since the quoted value could not stay one safe argument,
+    /// and a template containing a backtick or `$(` is not substituted at all.
     #[must_use]
     pub fn value(value: impl Into<String>) -> Self {
         Self {

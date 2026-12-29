@@ -266,12 +266,17 @@ pub(super) fn append_next_actions(out: &mut String, actions: &[NextAction]) {
 /// The template is scanned once, so an inserted value is never re-read as a
 /// placeholder. A placeholder the template already wraps in quotes is left
 /// literal: the quoted value would nest inside the template's quotes and no
-/// longer be one safe argument. Borrows `command` as-is (no allocation) when
-/// nothing is substituted.
+/// longer be one safe argument. A template with command substitution (a
+/// backtick or `$(`) is left entirely unsubstituted, because the shell
+/// re-parses quoting inside it and the flat scan below cannot follow that.
+/// Borrows `command` as-is (no allocation) when nothing is substituted.
 fn substitute_known_params<'cmd>(
     command: &'cmd str,
     params: &HashMap<String, NextActionParam>,
 ) -> Cow<'cmd, str> {
+    if command.contains('`') || command.contains("$(") {
+        return Cow::Borrowed(command);
+    }
     let mut out = String::with_capacity(command.len());
     let mut substituted = false;
     let mut quote: Option<char> = None;

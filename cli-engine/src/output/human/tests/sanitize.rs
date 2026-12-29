@@ -227,3 +227,20 @@ fn footer_leaves_placeholders_inside_template_quotes_literal() {
         "{out}"
     );
 }
+
+#[test]
+fn footer_leaves_templates_with_command_substitution_unsubstituted() {
+    for template in [
+        "get `printf '%s' <id>`",
+        "get \"$(printf %s \"<id>\")\" <id>",
+    ] {
+        let envelope = Envelope::success(json!({"ok": true}), "svc").with_next_actions(vec![
+            NextAction::new(template, "get it")
+                .with_param("id", NextActionParam::value("$(printf INJECTED >&2)")),
+        ]);
+        let out = render_human(&envelope);
+
+        assert!(out.contains(&format!("  {template}\n")), "{out}");
+        assert!(!out.contains("INJECTED"), "{out}");
+    }
+}
