@@ -215,28 +215,22 @@ fn footer_values_are_not_rescanned_as_placeholders() {
 }
 
 #[test]
-fn footer_leaves_placeholders_inside_template_quotes_literal() {
-    let envelope = Envelope::success(json!({"ok": true}), "svc").with_next_actions(vec![
-        NextAction::new("get \"<id>\" '<id>' \\<id> <id>", "get it")
-            .with_param("id", NextActionParam::value("p1; printf INJECTED #")),
-    ]);
-    let out = render_human(&envelope);
-
-    assert!(
-        out.contains("get \"<id>\" '<id>' \\<id> \"p1; printf INJECTED #\"\n"),
-        "{out}"
-    );
-}
-
-#[test]
-fn footer_leaves_templates_with_command_substitution_unsubstituted() {
-    for template in [
+fn footer_leaves_templates_that_are_not_plain_words_unsubstituted() {
+    let templates = [
+        "get \"<id>\"",
+        "get '<id>'",
+        "get \\<id>",
+        "get $'prefix\\'<id>'",
+        "get # '\nget '<id>'",
         "get `printf '%s' <id>`",
         "get \"$(printf %s \"<id>\")\" <id>",
-    ] {
+        "get $HOME <id>",
+        "get <id>\nrm <id>",
+    ];
+    for template in templates {
         let envelope = Envelope::success(json!({"ok": true}), "svc").with_next_actions(vec![
             NextAction::new(template, "get it")
-                .with_param("id", NextActionParam::value("$(printf INJECTED >&2)")),
+                .with_param("id", NextActionParam::value("'; printf INJECTED #")),
         ]);
         let out = render_human(&envelope);
 

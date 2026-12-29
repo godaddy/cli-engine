@@ -261,57 +261,51 @@ pub(super) fn append_next_actions(out: &mut String, actions: &[NextAction]) {
 /// Values are often backend data, and the line may be copy-pasted or run by an
 /// agent, so each is shell-quoted into a single argument (control characters
 /// become visible escapes, per [`quote_shell_value`]). Quoting runs first so
-/// [`neutralize_inline`] only has bidi overrides left to catch.
+/// [`neutralize_inline`] only has bidi overrides left to catch. The template is
+/// scanned once, so an inserted value is never re-read as a placeholder.
 ///
-/// The template is scanned once, so an inserted value is never re-read as a
-/// placeholder. A placeholder the template already wraps in quotes is left
-/// literal: the quoted value would nest inside the template's quotes and no
-/// longer be one safe argument. A template with command substitution (a
-/// backtick or `$(`) is left entirely unsubstituted, because the shell
-/// re-parses quoting inside it and the flat scan below cannot follow that.
-/// Borrows `command` as-is (no allocation) when nothing is substituted.
+/// A template that is not a plain sequence of words (see
+/// [`is_plain_template`]) is left entirely unsubstituted. Borrows `command`
+/// as-is (no allocation) when nothing is substituted.
 fn substitute_known_params<'cmd>(
     command: &'cmd str,
     params: &HashMap<String, NextActionParam>,
 ) -> Cow<'cmd, str> {
-    if command.contains('`') || command.contains("$(") {
+    if !is_plain_template(command) {
         return Cow::Borrowed(command);
     }
     let mut out = String::with_capacity(command.len());
     let mut substituted = false;
-    let mut quote: Option<char> = None;
     let mut rest = command;
-    while let Some(ch) = rest.chars().next() {
-        let known = (ch == '<' && quote.is_none())
-            .then(|| known_placeholder(rest, params))
-            .flatten();
-        if let Some((len, value)) = known {
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        if let Some((len, value)) = known_placeholder(rest, params) {
             out.push_str(&neutralize_inline(&quote_shell_value(value)));
             substituted = true;
             rest = &rest[len..];
-            continue;
+        } else {
+            out.push('<');
+            rest = &rest[1..];
         }
-        let mut taken = ch.len_utf8();
-        out.push(ch);
-        match (quote, ch) {
-            (None, '\'' | '"') => quote = Some(ch),
-            (Some(open), _) if ch == open => quote = None,
-            // A backslash escapes the next char, except inside single quotes.
-            (None | Some('"'), '\\') => {
-                if let Some(next) = rest[taken..].chars().next() {
-                    out.push(next);
-                    taken += next.len_utf8();
-                }
-            }
-            _ => {}
-        }
-        rest = &rest[taken..];
     }
+    out.push_str(rest);
     if substituted {
         Cow::Owned(out)
     } else {
         Cow::Borrowed(command)
     }
+}
+
+/// Whether `command` is plain words, the only shape a quoted value can safely
+/// be spliced into. Quotes, backslashes, `$` (expansions and `$'...'`), `#`
+/// (comments), backticks and control characters (newlines end the command)
+/// change how the shell reads the text around a placeholder, and following
+/// that would mean re-implementing a shell parser.
+fn is_plain_template(command: &str) -> bool {
+    !command
+        .chars()
+        .any(|ch| matches!(ch, '\'' | '"' | '\\' | '$' | '#' | '`') || ch.is_control())
 }
 
 /// If `rest` starts with `<key>` for a param that has a known value, returns

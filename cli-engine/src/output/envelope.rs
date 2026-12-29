@@ -117,10 +117,11 @@ impl NextActionParam {
     /// control character therefore cannot be pasted back verbatim. JSON output
     /// carries `value` unchanged.
     ///
-    /// Write the placeholder bare in the command template (`get <id>`, not
-    /// `get "<id>"`). A placeholder inside quotes in the template is left as
-    /// literal text, since the quoted value could not stay one safe argument,
-    /// and a template containing a backtick or `$(` is not substituted at all.
+    /// The footer only substitutes into a plain command template: words and
+    /// bare `<name>` placeholders, with no quotes, backslashes, `$`, `#`,
+    /// backticks or control characters. A template containing any of those is
+    /// printed as written, with its placeholders left literal, because the
+    /// quoted value could no longer be guaranteed to stay one argument.
     #[must_use]
     pub fn value(value: impl Into<String>) -> Self {
         Self {
