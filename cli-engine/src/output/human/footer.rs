@@ -257,19 +257,65 @@ pub(super) fn append_next_actions(out: &mut String, actions: &[NextAction]) {
 /// `"domain quote example.com"`. A param's placeholder is its key wrapped in
 /// angle brackets (`<domain>`); params without a known value (required-only
 /// hints) are left as literal placeholder text for the user to fill in.
+///
+/// Values are often backend data, and the line may be copy-pasted or run by an
+/// agent, so each is shell-quoted into a single argument (control characters
+/// become visible escapes, per [`quote_shell_value`]). Quoting runs first so
+/// [`neutralize_inline`] only has bidi overrides left to catch.
+///
+/// The template is scanned once, so an inserted value is never re-read as a
+/// placeholder. A placeholder the template already wraps in quotes is left
+/// literal: the quoted value would nest inside the template's quotes and no
+/// longer be one safe argument. Borrows `command` as-is (no allocation) when
+/// nothing is substituted.
 fn substitute_known_params<'cmd>(
     command: &'cmd str,
     params: &HashMap<String, NextActionParam>,
 ) -> Cow<'cmd, str> {
-    let mut command = Cow::Borrowed(command);
-    for (key, param) in params {
-        if let Some(value) = &param.value {
-            let placeholder = format!("<{key}>");
-            if command.contains(&placeholder) {
-                let quoted = quote_shell_value(value);
-                command = Cow::Owned(command.replace(&placeholder, &neutralize_inline(&quoted)));
-            }
+    let mut out = String::with_capacity(command.len());
+    let mut substituted = false;
+    let mut quote: Option<char> = None;
+    let mut rest = command;
+    while let Some(ch) = rest.chars().next() {
+        let known = (ch == '<' && quote.is_none())
+            .then(|| known_placeholder(rest, params))
+            .flatten();
+        if let Some((len, value)) = known {
+            out.push_str(&neutralize_inline(&quote_shell_value(value)));
+            substituted = true;
+            rest = &rest[len..];
+            continue;
         }
+        let mut taken = ch.len_utf8();
+        out.push(ch);
+        match (quote, ch) {
+            (None, '\'' | '"') => quote = Some(ch),
+            (Some(open), _) if ch == open => quote = None,
+            // A backslash escapes the next char, except inside single quotes.
+            (None | Some('"'), '\\') => {
+                if let Some(next) = rest[taken..].chars().next() {
+                    out.push(next);
+                    taken += next.len_utf8();
+                }
+            }
+            _ => {}
+        }
+        rest = &rest[taken..];
     }
-    command
+    if substituted {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(command)
+    }
+}
+
+/// If `rest` starts with `<key>` for a param that has a known value, returns
+/// the placeholder's byte length and that value.
+fn known_placeholder<'params>(
+    rest: &str,
+    params: &'params HashMap<String, NextActionParam>,
+) -> Option<(usize, &'params str)> {
+    let end = rest.find('>')?;
+    let value = params.get(&rest[1..end])?.value.as_deref()?;
+    Some((end + 1, value))
 }

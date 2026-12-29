@@ -194,3 +194,36 @@ fn footer_param_values_with_control_characters_stay_on_one_line() {
         "gddy catalog get \"p1\\n  gddy evil\\x1b[2J\\u{202e}x\""
     );
 }
+
+#[test]
+fn footer_values_are_not_rescanned_as_placeholders() {
+    // `HashMap` order is arbitrary, so run the same envelope repeatedly: a
+    // value that spells another param's placeholder must never be expanded.
+    for _ in 0..32 {
+        let envelope = Envelope::success(json!({"ok": true}), "svc").with_next_actions(vec![
+            NextAction::new("get <id> --name <name>", "get it")
+                .with_param("id", NextActionParam::value("<name>"))
+                .with_param("name", NextActionParam::value("; printf INJECTED #")),
+        ]);
+        let out = render_human(&envelope);
+
+        assert!(
+            out.contains("get \"<name>\" --name \"; printf INJECTED #\"\n"),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn footer_leaves_placeholders_inside_template_quotes_literal() {
+    let envelope = Envelope::success(json!({"ok": true}), "svc").with_next_actions(vec![
+        NextAction::new("get \"<id>\" '<id>' \\<id> <id>", "get it")
+            .with_param("id", NextActionParam::value("p1; printf INJECTED #")),
+    ]);
+    let out = render_human(&envelope);
+
+    assert!(
+        out.contains("get \"<id>\" '<id>' \\<id> \"p1; printf INJECTED #\"\n"),
+        "{out}"
+    );
+}

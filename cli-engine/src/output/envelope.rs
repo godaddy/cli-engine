@@ -108,6 +108,18 @@ pub struct NextActionParam {
 
 impl NextActionParam {
     /// Creates a parameter hint with a known concrete value.
+    ///
+    /// The human "Next steps" footer substitutes `value` for the command's
+    /// `<name>` placeholder as a single shell-quoted argument, so it is safe to
+    /// pass backend-supplied data (ids from API responses): `;`, `$(...)`,
+    /// backticks and spaces cannot split or extend the printed command, and
+    /// control characters are shown as visible escapes. A value containing a
+    /// control character therefore cannot be pasted back verbatim. JSON output
+    /// carries `value` unchanged.
+    ///
+    /// Write the placeholder bare in the command template (`get <id>`, not
+    /// `get "<id>"`). A placeholder inside quotes in the template is left as
+    /// literal text, since the quoted value could not stay one safe argument.
     #[must_use]
     pub fn value(value: impl Into<String>) -> Self {
         Self {
