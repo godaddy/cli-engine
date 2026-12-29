@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.14](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.13...cli-engine-v0.10.14) (2026-12-29)
+
+
+### Bug Fixes
+
+* **modules:** hide guides of modules hidden by a feature flag ([#166](https://github.com/godaddy/cli-engine/issues/166)) ([6ea4c0b](https://github.com/godaddy/cli-engine/commit/6ea4c0bf2c3e3be7747c0520793a7f25f8406d00))
+
 ## [0.10.13](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.12...cli-engine-v0.10.13) (2026-12-28)
 
 
