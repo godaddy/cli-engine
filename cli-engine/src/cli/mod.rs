@@ -477,7 +477,8 @@ impl Cli {
         category: impl Into<String>,
         group: RuntimeGroupSpec,
     ) -> &mut Self {
-        registration::add_module_group_inner(self, category, group, None)
+        registration::add_module_group_inner(self, category, group, None);
+        self
     }
 
     /// Adds one module after construction.
@@ -485,20 +486,19 @@ impl Cli {
         for view in module.views.clone() {
             self.middleware.human_views.register(view);
         }
-        self.add_guides(module.guides.clone());
         let mut context = ModuleContext::new(&mut self.middleware);
         let group = (module.register)(&mut context);
-        let (guides, views) = context.into_parts();
+        let (context_guides, views) = context.into_parts();
         for view in views {
             self.middleware.human_views.register(view);
         }
-        self.add_guides(guides);
-        registration::add_module_group_inner(
-            self,
-            module.category,
-            group,
-            module.feature_flag.clone(),
-        )
+        let mounted =
+            registration::add_module_group_inner(self, module.category, group, module.feature_flag);
+        if mounted {
+            self.add_guides(module.guides);
+            self.add_guides(context_guides);
+        }
+        self
     }
 
     /// Adds one top-level runtime command after construction.

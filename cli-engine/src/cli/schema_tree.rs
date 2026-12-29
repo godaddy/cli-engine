@@ -487,7 +487,7 @@ fn apply_filter_and_expr_examples(
 mod feature_flag_pruning_tests {
     use super::*;
     use crate::{
-        CommandResult, GroupSpec, Module, RuntimeCommandSpec, RuntimeGroupSpec,
+        CommandResult, GroupSpec, GuideEntry, Module, RuntimeCommandSpec, RuntimeGroupSpec,
         cli::{Cli, CliConfig, flags_apply::global_min_stage_override, lookup::has_subcommand},
         feature_flags::Stage,
     };
@@ -757,6 +757,49 @@ mod feature_flag_pruning_tests {
 
         assert!(cli.commands.contains_key("gated-mod-2:list"));
         assert!(has_subcommand(&cli.root, "gated-mod-2"));
+    }
+
+    fn guided_module(group: &'static str, key: &'static str) -> Module {
+        Module::new("Test Category", move |ctx| {
+            ctx.add_guide(GuideEntry::new(
+                format!("{group}-ctx"),
+                "from register",
+                "# ctx\n",
+            ));
+            RuntimeGroupSpec::new(GroupSpec::new(group, "short"))
+                .with_command(trivial_command("list"))
+        })
+        .with_guide(GuideEntry::new(
+            format!("{group}-static"),
+            "from module",
+            "# static\n",
+        ))
+        .with_feature_flag(key, Stage::Experimental)
+    }
+
+    #[test]
+    fn hidden_module_contributes_no_guides() {
+        let mut cli = Cli::new(CliConfig::new("guidetest", "Guide test", "guidetest"));
+        cli.add_module(guided_module("hidden-guides", "hidden-guides-flag"));
+
+        assert!(!has_subcommand(&cli.root, "hidden-guides"));
+        assert!(
+            cli.guide_entries.is_empty(),
+            "guides of a flag-hidden module must not be registered: {:?}",
+            cli.guide_entries
+        );
+    }
+
+    #[test]
+    fn visible_module_contributes_its_guides() {
+        let mut cli = Cli::new(
+            CliConfig::new("guidetest2", "Guide test", "guidetest2")
+                .with_min_stage(Stage::Experimental),
+        );
+        cli.add_module(guided_module("shown-guides", "shown-guides-flag"));
+
+        let names: Vec<_> = cli.guide_entries.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["shown-guides-static", "shown-guides-ctx"]);
     }
 
     #[test]
