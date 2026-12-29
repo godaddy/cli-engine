@@ -55,12 +55,16 @@ fn register_auth_help_entry(cli: &mut Cli) {
 /// group's enclosing module declared (if any), so a module-level flag
 /// cascades down to the group even though `add_module_group` itself has no
 /// concept of a module.
+///
+/// Returns whether the group was mounted. It is not when its name is reserved
+/// or feature-flag pruning removed it, in which case the caller must not
+/// surface anything else the module contributed (e.g. guides).
 pub(super) fn add_module_group_inner(
     cli: &mut Cli,
     category: impl Into<String>,
     group: RuntimeGroupSpec,
     inherited: Option<FeatureFlag>,
-) -> &mut Cli {
+) -> bool {
     // Prevent consumer modules from shadowing engine built-ins in the clap
     // command tree.  A reserved group name would override the engine's own
     // subcommand (last-writer-wins in clap) and corrupt the dispatch path.
@@ -69,7 +73,7 @@ pub(super) fn add_module_group_inner(
             name = %group.group.name,
             "module group name is reserved by cli-engine built-ins; the group will not be registered"
         );
-        return cli;
+        return false;
     }
 
     let mut prefix = Vec::new();
@@ -80,7 +84,7 @@ pub(super) fn add_module_group_inner(
         &mut prefix,
         &mut cli.middleware.flag_registry,
     ) else {
-        return cli;
+        return false;
     };
 
     let category = category.into();
@@ -109,7 +113,7 @@ pub(super) fn add_module_group_inner(
     );
     cli.root = cli.root.clone().subcommand(clap_group);
     refresh_root_long(cli);
-    cli
+    true
 }
 
 /// Re-attaches the `guide` subcommand's `topic` arg possible values from
