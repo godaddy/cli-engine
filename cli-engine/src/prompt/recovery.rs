@@ -753,7 +753,7 @@ pub(super) fn format_prompt_message(raw_name: &str, arg_def: Option<&clap::Arg>)
 pub fn build_resume_command(app_name: &str, supplied_args: &[String]) -> String {
     std::iter::once(app_name)
         .chain(supplied_args.iter().map(String::as_str))
-        .map(crate::cli::quote_pagination_value)
+        .map(crate::cli::quote_shell_value)
         .collect::<Vec<_>>()
         .join(" ")
 }

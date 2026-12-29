@@ -416,7 +416,7 @@ async fn next_page_action_preserves_filter_expr_and_fields() {
         rendered["next_actions"][0]["command"],
         // `!` is spliced into its own single-quoted segment (immune to Bash
         // history expansion) rather than left bare inside the double
-        // quotes — see `quote_pagination_value`.
+        // quotes — see `quote_shell_value`.
         "my-cli list --filter \"name \"'!'\"= 'alpha'\" --expr \"sort_by(@, &name)\" --fields name --limit 2 --offset 2"
     );
 }

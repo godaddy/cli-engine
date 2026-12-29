@@ -2,7 +2,7 @@ use std::{borrow::Cow, collections::HashMap};
 
 use super::RenderNotes;
 use super::sanitize::neutralize_inline;
-use crate::cli::quote_pagination_value;
+use crate::cli::quote_shell_value;
 use crate::output::{CursorMeta, NextAction, NextActionParam, PaginationMeta};
 
 /// Appends footer hints for truncated cells and/or hidden columns to `out`
@@ -132,7 +132,7 @@ pub(super) fn cursor_summary_text(
 /// the handler's effective limit exceeds this command's own `max_limit`,
 /// print a `--limit` the parser would reject outright).
 fn resume_hint(cursor: &CursorMeta, token: &str) -> String {
-    let token = quote_pagination_value(token);
+    let token = quote_shell_value(token);
     if cursor.self_sufficient_limit {
         format!("--continue {token}")
     } else {
@@ -257,7 +257,6 @@ pub(super) fn append_next_actions(out: &mut String, actions: &[NextAction]) {
 /// `"domain quote example.com"`. A param's placeholder is its key wrapped in
 /// angle brackets (`<domain>`); params without a known value (required-only
 /// hints) are left as literal placeholder text for the user to fill in.
-/// Borrows `command` as-is (no allocation) when nothing has a known value.
 fn substitute_known_params<'cmd>(
     command: &'cmd str,
     params: &HashMap<String, NextActionParam>,
@@ -267,7 +266,8 @@ fn substitute_known_params<'cmd>(
         if let Some(value) = &param.value {
             let placeholder = format!("<{key}>");
             if command.contains(&placeholder) {
-                command = Cow::Owned(command.replace(&placeholder, &neutralize_inline(value)));
+                let quoted = quote_shell_value(value);
+                command = Cow::Owned(command.replace(&placeholder, &neutralize_inline(&quoted)));
             }
         }
     }
