@@ -104,7 +104,7 @@ pub(super) fn apply_cursor_flags(
 /// flag occurrence per value (round-trips correctly whether the arg is a
 /// plain repeatable `ArgAction::Append` or also sets a `value_delimiter`),
 /// and quotes/escapes values containing whitespace or shell metacharacters
-/// (see `quote_pagination_value`). Deliberately omits `--limit`/`--offset`
+/// (see `quote_shell_value`). Deliberately omits `--limit`/`--offset`
 /// and `--limit`/`--continue` — those are never part of `spec.args` to begin
 /// with, and the caller appends the right pair once it knows the next
 /// page's offset or continuation token.
@@ -116,7 +116,7 @@ pub(super) fn command_replay_base(
     flags: &GlobalFlags,
 ) -> String {
     let mut parts = vec![
-        quote_pagination_value(binary_name),
+        quote_shell_value(binary_name),
         command_path.replace(':', " "),
     ];
     for arg in &spec.args {
@@ -132,7 +132,7 @@ pub(super) fn command_replay_base(
     ] {
         if !value.is_empty() {
             parts.push(flag.to_owned());
-            parts.push(quote_pagination_value(value));
+            parts.push(quote_shell_value(value));
         }
     }
     parts.join(" ")
@@ -186,7 +186,7 @@ fn push_flagged_value(parts: &mut Vec<String>, flag: Option<String>, value: &str
     if let Some(flag) = flag {
         parts.push(flag);
     }
-    parts.push(quote_pagination_value(value));
+    parts.push(quote_shell_value(value));
 }
 
 fn pagination_arg_display(value: &serde_json::Value) -> String {
@@ -196,7 +196,8 @@ fn pagination_arg_display(value: &serde_json::Value) -> String {
     }
 }
 
-/// Quotes a value for the suggested next-page command, if it contains
+/// Quotes a backend- or user-supplied value spliced into a suggested
+/// command (next-page flags, "Next steps" params), if it contains
 /// anything beyond a small safe-unquoted allowlist. Whitespace and shell
 /// metacharacters (`|`, `&`, `;`, `<`, `>`, ...) all fall outside that
 /// allowlist and so trigger quoting; once quoted, `\`, `"`, `$`, and `` ` ``
@@ -230,7 +231,7 @@ fn pagination_arg_display(value: &serde_json::Value) -> String {
 /// between double-quoted segments with no separator, still concatenates
 /// into one argument (`"a"'!'"b"` parses as the single word `a!b`) — this
 /// stitches every `!` in as its own single-quoted segment instead.
-pub(crate) fn quote_pagination_value(value: &str) -> String {
+pub(crate) fn quote_shell_value(value: &str) -> String {
     let safe_unquoted =
         |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@');
     if value.is_empty() || !value.chars().all(safe_unquoted) {
@@ -915,25 +916,25 @@ mod prescan_env_flag_tests {
 }
 
 #[cfg(test)]
-mod quote_pagination_value_tests {
-    use super::quote_pagination_value;
+mod quote_shell_value_tests {
+    use super::quote_shell_value;
 
     #[test]
     fn newline_carriage_return_and_tab_render_as_named_escapes() {
-        assert_eq!(quote_pagination_value("a\nb\rc\td"), "\"a\\nb\\rc\\td\"");
+        assert_eq!(quote_shell_value("a\nb\rc\td"), "\"a\\nb\\rc\\td\"");
     }
 
     #[test]
     fn other_control_characters_render_as_hex_escapes() {
         // ESC (0x1b), the start of most ANSI escape sequences a backend-
         // supplied token could otherwise smuggle straight to the terminal.
-        assert_eq!(quote_pagination_value("a\x1b[31mb"), "\"a\\x1b[31mb\"");
+        assert_eq!(quote_shell_value("a\x1b[31mb"), "\"a\\x1b[31mb\"");
     }
 
     #[test]
     fn ordinary_text_is_unaffected() {
-        assert_eq!(quote_pagination_value("tok-2"), "tok-2");
-        assert_eq!(quote_pagination_value("a b;c"), "\"a b;c\"");
+        assert_eq!(quote_shell_value("tok-2"), "tok-2");
+        assert_eq!(quote_shell_value("a b;c"), "\"a b;c\"");
     }
 
     #[test]
@@ -944,9 +945,9 @@ mod quote_pagination_value_tests {
         // backslash-escaped `\!` (which leaves the backslash itself in the
         // resulting argument) or a bare `!` inside double quotes (which can
         // silently substitute in unrelated history text).
-        assert_eq!(quote_pagination_value("a!b"), "\"a\"'!'\"b\"");
-        assert_eq!(quote_pagination_value("!abc"), "\"\"'!'\"abc\"");
-        assert_eq!(quote_pagination_value("abc!"), "\"abc\"'!'\"\"");
-        assert_eq!(quote_pagination_value("a!!b"), "\"a\"'!'\"\"'!'\"b\"");
+        assert_eq!(quote_shell_value("a!b"), "\"a\"'!'\"b\"");
+        assert_eq!(quote_shell_value("!abc"), "\"\"'!'\"abc\"");
+        assert_eq!(quote_shell_value("abc!"), "\"abc\"'!'\"\"");
+        assert_eq!(quote_shell_value("a!!b"), "\"a\"'!'\"\"'!'\"b\"");
     }
 }

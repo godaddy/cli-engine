@@ -2,7 +2,7 @@ use std::{borrow::Cow, collections::HashMap};
 
 use super::RenderNotes;
 use super::sanitize::neutralize_inline;
-use crate::cli::quote_pagination_value;
+use crate::cli::quote_shell_value;
 use crate::output::{CursorMeta, NextAction, NextActionParam, PaginationMeta};
 
 /// Appends footer hints for truncated cells and/or hidden columns to `out`
@@ -132,7 +132,7 @@ pub(super) fn cursor_summary_text(
 /// the handler's effective limit exceeds this command's own `max_limit`,
 /// print a `--limit` the parser would reject outright).
 fn resume_hint(cursor: &CursorMeta, token: &str) -> String {
-    let token = quote_pagination_value(token);
+    let token = quote_shell_value(token);
     if cursor.self_sufficient_limit {
         format!("--continue {token}")
     } else {
@@ -257,19 +257,64 @@ pub(super) fn append_next_actions(out: &mut String, actions: &[NextAction]) {
 /// `"domain quote example.com"`. A param's placeholder is its key wrapped in
 /// angle brackets (`<domain>`); params without a known value (required-only
 /// hints) are left as literal placeholder text for the user to fill in.
-/// Borrows `command` as-is (no allocation) when nothing has a known value.
+///
+/// Values are often backend data, and the line may be copy-pasted or run by an
+/// agent, so each is shell-quoted into a single argument (control characters
+/// become visible escapes, per [`quote_shell_value`]). Quoting runs first so
+/// [`neutralize_inline`] only has bidi overrides left to catch. The template is
+/// scanned once, so an inserted value is never re-read as a placeholder.
+///
+/// A template that is not a plain sequence of words (see
+/// [`is_plain_template`]) is left entirely unsubstituted. Borrows `command`
+/// as-is (no allocation) when nothing is substituted.
 fn substitute_known_params<'cmd>(
     command: &'cmd str,
     params: &HashMap<String, NextActionParam>,
 ) -> Cow<'cmd, str> {
-    let mut command = Cow::Borrowed(command);
-    for (key, param) in params {
-        if let Some(value) = &param.value {
-            let placeholder = format!("<{key}>");
-            if command.contains(&placeholder) {
-                command = Cow::Owned(command.replace(&placeholder, &neutralize_inline(value)));
-            }
+    if !is_plain_template(command) {
+        return Cow::Borrowed(command);
+    }
+    let mut out = String::with_capacity(command.len());
+    let mut substituted = false;
+    let mut rest = command;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        if let Some((len, value)) = known_placeholder(rest, params) {
+            out.push_str(&neutralize_inline(&quote_shell_value(value)));
+            substituted = true;
+            rest = &rest[len..];
+        } else {
+            out.push('<');
+            rest = &rest[1..];
         }
     }
-    command
+    out.push_str(rest);
+    if substituted {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(command)
+    }
+}
+
+/// Whether `command` is plain words, the only shape a quoted value can safely
+/// be spliced into. Quotes, backslashes, `$` (expansions and `$'...'`), `#`
+/// (comments), backticks and control characters (newlines end the command)
+/// change how the shell reads the text around a placeholder, and following
+/// that would mean re-implementing a shell parser.
+fn is_plain_template(command: &str) -> bool {
+    !command
+        .chars()
+        .any(|ch| matches!(ch, '\'' | '"' | '\\' | '$' | '#' | '`') || ch.is_control())
+}
+
+/// If `rest` starts with `<key>` for a param that has a known value, returns
+/// the placeholder's byte length and that value.
+fn known_placeholder<'params>(
+    rest: &str,
+    params: &'params HashMap<String, NextActionParam>,
+) -> Option<(usize, &'params str)> {
+    let end = rest.find('>')?;
+    let value = params.get(&rest[1..end])?.value.as_deref()?;
+    Some((end + 1, value))
 }

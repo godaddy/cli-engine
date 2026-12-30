@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     CommandResult, Credential, CursorContinuation, Result,
-    cli::quote_pagination_value,
+    cli::quote_shell_value,
     error::{CliCoreError, exit_code_for_error},
     output::{
         CursorMeta, Envelope, NextAction, OutputFormat, PipelineOpts, apply_pipeline,
@@ -650,11 +650,11 @@ impl Middleware {
             if has_more {
                 let token = continuation.continue_from.as_deref().unwrap_or_default();
                 let command = if continuation.limit.is_some() {
-                    format!("{base} --continue {}", quote_pagination_value(token))
+                    format!("{base} --continue {}", quote_shell_value(token))
                 } else {
                     format!(
                         "{base} --limit {effective_limit} --continue {}",
-                        quote_pagination_value(token)
+                        quote_shell_value(token)
                     )
                 };
                 envelope.next_actions.push(NextAction::new(
