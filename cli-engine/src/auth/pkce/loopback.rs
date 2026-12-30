@@ -31,7 +31,6 @@ pub(super) enum Reply {
     /// A declared `content-length` of `declared` bytes, then up to `actual`
     /// bytes of body, written in chunks until the client stops reading. Only the
     /// key-set tests need it.
-    #[cfg(feature = "id-token-verify")]
     Lying {
         declared: usize,
         actual: usize,
@@ -62,7 +61,6 @@ pub(super) struct LoopbackServer {
 
 impl LoopbackServer {
     /// A server answering `reply` at `/keys` only.
-    #[cfg(feature = "id-token-verify")]
     pub(super) async fn keys(reply: Reply) -> Self {
         Self::routes([("/keys", reply)]).await
     }
@@ -115,7 +113,6 @@ impl LoopbackServer {
     }
 
     /// The URL of `/keys`.
-    #[cfg(feature = "id-token-verify")]
     pub(super) fn keys_url(&self) -> String {
         self.url("/keys")
     }
@@ -215,7 +212,6 @@ async fn serve(
             "HTTP/1.1 {status} Redirect\r\nlocation: {to}\r\ncontent-length: 0\r\n\
              connection: close\r\n\r\n"
         ),
-        #[cfg(feature = "id-token-verify")]
         Reply::Lying { declared, actual } => {
             let head = format!(
                 "HTTP/1.1 200 OK\r\ncontent-length: {declared}\r\nconnection: close\r\n\r\n"
