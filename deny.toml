@@ -17,11 +17,14 @@ ignore = [
     # chrono is replaced (jiff or time).
     { id = "RUSTSEC-2026-0543", reason = "unmaintained, no fix available; replace chrono before removing" },
 
-    # zbus 4.4.0 (D-Bus client, via keyring's secret-service backend on Linux) is
-    # affected, but keyring 3.6.3 and secret-service 4.0.0 both require `zbus ^4`,
-    # so the patched zbus 5 cannot be selected. The only fix upstream is the
-    # keyring 5.0.0 pre-release. Remove the entry once keyring moves to zbus 5.
+    # zbus 4.4.0 and zvariant 4.2.0 (D-Bus client, via keyring's secret-service backend
+    # on Linux) are affected, but keyring 3.6.3 and secret-service 4.0.0 both require
+    # `zbus ^4`, so the patched zbus 5 cannot be selected. The only fix upstream is the
+    # keyring 5.0.0 pre-release (5.0.0-alpha.2 is the latest). Remove these entries once
+    # keyring moves to zbus 5.
     { id = "RUSTSEC-2026-0724", reason = "zbus 4 pinned by keyring 3.6 / secret-service 4; no compatible fix yet" },
+    { id = "RUSTSEC-2026-0740", reason = "zbus 4 pinned by keyring 3.6 / secret-service 4; no compatible fix yet" },
+    { id = "RUSTSEC-2026-0741", reason = "zvariant 4 pulled in by zbus 4 via keyring 3.6; no compatible fix yet" },
 ]
 
 [licenses]
