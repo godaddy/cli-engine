@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.11.0](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.14...cli-engine-v0.11.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **auth:** choose the id_token signature backend in cli-engine and drop id-token-verify ([#159](https://github.com/godaddy/cli-engine/issues/159))
+
+### Features
+
+* **auth:** choose the id_token signature backend in cli-engine and drop id-token-verify ([#159](https://github.com/godaddy/cli-engine/issues/159)) ([1276ac5](https://github.com/godaddy/cli-engine/commit/1276ac55655cd13adab0fbd442ef73eec54411a7))
+
+
+### Bug Fixes
+
+* **output:** shell-quote param values in the "Next steps" footer ([#168](https://github.com/godaddy/cli-engine/issues/168)) ([0c3e46e](https://github.com/godaddy/cli-engine/commit/0c3e46e77cd9f516e39c0b15146056842377de68))
+
 ## [0.10.14](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.13...cli-engine-v0.10.14) (2026-12-29)
 
 
