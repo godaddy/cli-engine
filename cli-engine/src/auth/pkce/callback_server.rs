@@ -8,6 +8,7 @@ use tokio::{
     task::{AbortHandle, JoinSet},
 };
 
+use super::issuer::IssuerCheck;
 use crate::{Result, error::CliCoreError};
 
 pub(super) fn emit_browser_login_prompt(url: &url::Url) {
@@ -77,7 +78,8 @@ impl CallbackTimeouts {
 /// evicted: the browser's real callback is always the newest one.
 pub(super) const MAX_LIVE_CONNECTIONS: usize = 64;
 
-/// Waits for the OAuth callback on the given listener, validates state and path.
+/// Waits for the OAuth callback on the given listener, validates state and path,
+/// and, when `issuer` is given, the response's `iss` parameter (RFC 9207).
 ///
 /// Each accepted connection is served on its own task so that stray or
 /// deliberately idle connections (port scanners, browser preconnects, a local
@@ -89,6 +91,7 @@ pub(super) async fn wait_for_callback(
     listener: TcpListener,
     expected_state: &str,
     expected_path: &str,
+    issuer: Option<&IssuerCheck>,
     timeouts: CallbackTimeouts,
 ) -> Result<String> {
     listener
@@ -99,6 +102,7 @@ pub(super) async fn wait_for_callback(
 
     let expected_state: Arc<str> = Arc::from(expected_state);
     let expected_path: Arc<str> = Arc::from(expected_path);
+    let issuer: Option<Arc<IssuerCheck>> = issuer.cloned().map(Arc::new);
     let result = tokio::time::timeout(timeouts.overall, async move {
         let mut connections = JoinSet::new();
         let slots = Arc::new(Semaphore::new(MAX_LIVE_CONNECTIONS));
@@ -112,10 +116,11 @@ pub(super) async fn wait_for_callback(
                         };
                         let state = Arc::clone(&expected_state);
                         let path = Arc::clone(&expected_path);
+                        let issuer = issuer.clone();
                         oldest_first.push_back(connections.spawn(async move {
                             let outcome = tokio::time::timeout(
                                 timeouts.per_connection,
-                                serve_connection(stream, &state, &path),
+                                serve_connection(stream, &state, &path, issuer.as_deref()),
                             )
                             .await
                             .unwrap_or(None);
@@ -173,19 +178,19 @@ async fn claim_slot(
 /// Serves one connection. Returns `Some` only for a request carrying the
 /// expected `state`, which ends the flow; anything else (wrong path, wrong
 /// state, unreadable request) returns `None` so the caller keeps listening.
+///
+/// A matching `state` with an unacceptable `iss` ends the flow with an error
+/// instead: the state shows this is the response to our request, so it is not
+/// a stray connection to wait past.
 async fn serve_connection(
     mut stream: tokio::net::TcpStream,
     expected_state: &str,
     expected_path: &str,
+    issuer: Option<&IssuerCheck>,
 ) -> Option<Result<String>> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
 
-    let mut buf = vec![0_u8; 4096];
-    let n = match stream.read(&mut buf).await {
-        Ok(0) | Err(_) => return None,
-        Ok(n) => n,
-    };
-    let request = String::from_utf8_lossy(&buf[..n]);
+    let request = read_request_line(&mut stream).await?;
 
     if extract_request_path(&request).as_deref() != Some(expected_path) {
         drop(
@@ -198,18 +203,90 @@ async fn serve_connection(
 
     let code = extract_query_param(&request, "code");
     let state = extract_query_param(&request, "state");
+    let issuer_problem = issuer
+        .filter(|_| state.as_deref() == Some(expected_state))
+        .and_then(|check| check.verify(&extract_query_values(&request, "iss")).err());
 
-    let html_response = if state.as_deref() == Some(expected_state) && code.is_some() {
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
+    let html_response =
+        if state.as_deref() == Some(expected_state) && code.is_some() && issuer_problem.is_none() {
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
          <html><body>Authentication successful. You may close this window.</body></html>"
-    } else {
-        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\n\r\n\
+        } else {
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\n\r\n\
          <html><body>Authentication failed. Please try again.</body></html>"
-    };
+        };
     drop(stream.write_all(html_response.as_bytes()).await);
 
-    (state.as_deref() == Some(expected_state))
-        .then(|| code.ok_or_else(|| CliCoreError::message("no authorization code in callback")))
+    if state.as_deref() != Some(expected_state) {
+        return None;
+    }
+    Some(match issuer_problem {
+        Some(problem) => Err(problem),
+        None => code.ok_or_else(|| CliCoreError::message("no authorization code in callback")),
+    })
+}
+
+/// Longest request line accepted. Real callbacks are a few hundred bytes; this
+/// matches the limit common HTTP servers apply.
+const MAX_REQUEST_LINE_BYTES: usize = 8 * 1024;
+
+/// Reads from `stream` until the request line is complete.
+///
+/// The whole line is needed before any parameter is judged: a request split across
+/// TCP segments must not fail for a parameter still in flight, and a parameter past
+/// a fixed-size prefix (a second `iss`) must not hide from validation. Returns
+/// `None` for a stream that closes or errors first, or whose line exceeds
+/// [`MAX_REQUEST_LINE_BYTES`] (answered with 414). A client that never finishes the
+/// line is bounded by the caller's per-connection deadline.
+///
+/// Whatever else the client has already sent (its headers) is discarded before this
+/// returns: closing a socket that still holds unread data resets the connection,
+/// and a browser that sees the reset may drop our response page.
+async fn read_request_line(stream: &mut tokio::net::TcpStream) -> Option<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0_u8; 1024];
+    loop {
+        let end = buf.iter().position(|byte| *byte == b'\n');
+        if end.unwrap_or(buf.len()) > MAX_REQUEST_LINE_BYTES {
+            discard_buffered(stream);
+            drop(
+                stream
+                    .write_all(b"HTTP/1.1 414 URI Too Long\r\nContent-Length: 0\r\n\r\n")
+                    .await,
+            );
+            return None;
+        }
+        if let Some(end) = end {
+            discard_buffered(stream);
+            return Some(String::from_utf8_lossy(&buf[..end]).into_owned());
+        }
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+}
+
+/// Most bytes [`discard_buffered`] throws away: room for any browser's headers.
+pub(super) const MAX_DISCARDED_BYTES: usize = 16 * 1024;
+
+/// Discards what the peer has already sent, without waiting for more.
+///
+/// Bounded, because the loop has no await point: a peer that keeps writing as fast
+/// as this drains would otherwise hold the worker forever, out of reach of the
+/// per-connection timeout and of task abort, which act only at await points.
+pub(super) fn discard_buffered(stream: &tokio::net::TcpStream) {
+    let mut scratch = [0_u8; 1024];
+    let mut budget = MAX_DISCARDED_BYTES;
+    while budget > 0 {
+        let len = budget.min(scratch.len());
+        match stream.try_read(&mut scratch[..len]) {
+            Ok(n) if n > 0 => budget -= n,
+            _ => break,
+        }
+    }
 }
 
 /// Extracts the path component from an HTTP request line (without query string).
@@ -226,10 +303,19 @@ pub(super) fn extract_request_path(request: &str) -> Option<String> {
 
 /// Extracts a query parameter value from an HTTP request line.
 pub(super) fn extract_query_param(request: &str, name: &str) -> Option<String> {
-    let line = request.lines().next()?;
-    let path = line.split_whitespace().nth(1)?;
-    let query = path.split_once('?')?.1;
+    extract_query_values(request, name).into_iter().next()
+}
+
+/// Every value of query parameter `name` in an HTTP request line, in order.
+fn extract_query_values(request: &str, name: &str) -> Vec<String> {
+    let query = request
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|path| path.split_once('?'))
+        .map_or("", |(_, query)| query);
     url::form_urlencoded::parse(query.as_bytes())
-        .find(|(key, _)| key == name)
+        .filter(|(key, _)| key == name)
         .map(|(_, value)| value.into_owned())
+        .collect()
 }
