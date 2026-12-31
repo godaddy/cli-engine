@@ -164,13 +164,13 @@ fn token_request_carries_default_user_agent() {
     let _restore = crate::transport::client::RestoreDefaultUserAgent;
     crate::transport::set_default_user_agent("ua-probe/7.7");
     let provider = test_provider().with_token_timeout(Duration::from_secs(12));
-    let request = provider
-        .token_request(
-            "https://example.com/token",
-            &[("grant_type", "refresh_token")],
-        )
-        .build()
-        .expect("token request should build");
+    let request = super::login_flow::token_request(
+        &provider,
+        "https://example.com/token",
+        &[("grant_type", "refresh_token")],
+    )
+    .build()
+    .expect("token request should build");
     let header = request
         .headers()
         .get(reqwest::header::USER_AGENT)

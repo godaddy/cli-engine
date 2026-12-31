@@ -79,9 +79,13 @@ mod enumerate;
 #[cfg(test)]
 mod enumerate_tests;
 mod http_fetch;
+mod issuer;
+#[cfg(test)]
+mod issuer_tests;
 mod jwks;
 #[cfg(test)]
 mod jwks_tests;
+mod login_flow;
 #[cfg(test)]
 mod loopback;
 mod oauth_config;
@@ -100,10 +104,7 @@ mod verify;
 #[cfg(test)]
 mod verify_tests;
 
-use callback_server::{
-    CallbackTimeouts, emit_auth_complete_message, emit_browser_login_prompt, pkce_challenge,
-    random_nonce, random_state, wait_for_callback,
-};
+use callback_server::emit_auth_complete_message;
 pub use discovery::{OidcDiscovery, OidcEndpoints};
 pub use jwks::JwksVerifier;
 use oauth_config::OAuthSection;
@@ -111,7 +112,7 @@ use redirect::{REDIRECT_PORT_DEFAULT, RedirectPort};
 pub use scopes::ScopeHierarchy;
 use scopes::{
     StepUp, decode_jwt_claims, ensure_granted, extract_identity, granted_scopes, login_scopes,
-    plan_step_up, scopes_to_verify, union_scopes, verify_id_token_nonce,
+    plan_step_up, scopes_to_verify, union_scopes,
 };
 pub use stored_token::Bearer;
 use stored_token::StoredToken;
@@ -182,6 +183,9 @@ pub struct PkceAuthProvider {
     /// Supplies the authorization and token endpoints — see
     /// [`PkceAuthProvider::with_oidc_discovery`]. `None` uses the configured ones.
     discovery: Option<Arc<OidcDiscovery>>,
+    /// The issuer a login response must name — see
+    /// [`PkceAuthProvider::with_expected_issuer`].
+    expected_issuer: Option<String>,
 }
 
 /// Default prioritized claim names for deriving a human-readable identity.
@@ -230,6 +234,7 @@ impl PkceAuthProvider {
             bearer: Bearer::default(),
             verifier: None,
             discovery: None,
+            expected_issuer: None,
         }
     }
 
@@ -493,6 +498,25 @@ impl PkceAuthProvider {
         self
     }
 
+    /// Requires every login response to name `issuer` in its `iss` parameter, and
+    /// rejects one that does not (RFC 9207).
+    ///
+    /// This guards against a response that did not come from the server the login
+    /// was sent to (a mix-up attack), which the id_token nonce cannot: the nonce is
+    /// checked only after the code has gone to the token endpoint. Use it for a
+    /// server that sends `iss` but is not configured through
+    /// [`with_oidc_discovery`](Self::with_oidc_discovery), which makes this check on
+    /// its own with the discovered issuer. `issuer` is compared exactly, as the
+    /// server writes it in its metadata.
+    ///
+    /// Only for a server that sends `iss`: a login against one that does not fails.
+    /// An explicit issuer takes the place of the one from discovery.
+    #[must_use]
+    pub fn with_expected_issuer(mut self, issuer: impl Into<String>) -> Self {
+        self.expected_issuer = Some(issuer.into());
+        self
+    }
+
     /// Authenticates every id_token this provider handles before trusting it.
     ///
     /// Without one, `identity` and `sub` come from claims decoded without any
@@ -750,9 +774,8 @@ impl PkceAuthProvider {
         let Ok(oauth) = self.resolve_endpoints(env, Needs::Refresh).await else {
             return Ok(None);
         };
-        let Ok(mut refreshed) = self
-            .refresh_access_token(&oauth, refresh_token, &stored.scopes)
-            .await
+        let Ok(mut refreshed) =
+            login_flow::refresh_access_token(self, &oauth, refresh_token, &stored.scopes).await
         else {
             return Ok(None);
         };
@@ -837,7 +860,7 @@ impl PkceAuthProvider {
         // against is the client id it was requested with.
         let oauth = self.resolved_oauth(env).await?;
         let requested = union_scopes(scopes, &[], &self.always_requested_scopes);
-        let mut token = self.run_pkce_flow_with(&oauth, &requested).await?;
+        let mut token = login_flow::run_pkce_flow_with(self, &oauth, &requested).await?;
         token.exclusive_scopes = exclusive;
         let token = self.accept_login(env, token, &oauth.client_id).await?;
         // Announced only now: a token the verifier rejects, or that cannot be
@@ -886,99 +909,6 @@ impl PkceAuthProvider {
         self.save_stored(env, &token).await?;
         self.store_cached_token(env, token.clone()).await;
         Ok(token)
-    }
-
-    /// Runs the browser PKCE flow requesting exactly `scopes` (used both for the
-    /// default login and for scope step-up, which requests a wider union).
-    async fn run_pkce_flow_with(
-        &self,
-        oauth: &OAuthSection,
-        scopes: &[String],
-    ) -> Result<StoredToken> {
-        let (code_verifier, code_challenge) = pkce_challenge();
-        let state = random_state();
-        let nonce = random_nonce();
-        let scope = scopes.join(" ");
-        let (listener, redirect_uri, callback_path) = self.bind_callback_listener()?;
-
-        let auth_params = [
-            ("response_type", "code"),
-            ("client_id", &oauth.client_id),
-            ("redirect_uri", &redirect_uri),
-            ("scope", &scope),
-            ("state", &state),
-            ("nonce", &nonce),
-            ("code_challenge", &code_challenge),
-            ("code_challenge_method", "S256"),
-        ];
-        let url = url::Url::parse_with_params(&oauth.auth_url, &auth_params)
-            .map_err(|err| CliCoreError::message(format!("invalid auth URL: {err}")))?;
-
-        emit_browser_login_prompt(&url);
-        if let Err(err) = open::that(url.as_str()) {
-            tracing::debug!(error = %err, "failed to auto-open the browser for authentication");
-        }
-
-        let code =
-            wait_for_callback(listener, &state, &callback_path, CallbackTimeouts::DEFAULT).await?;
-        let token = self
-            .exchange_code_for_token(oauth, &code, &code_verifier, &redirect_uri, scopes)
-            .await?;
-        verify_id_token_nonce(&token, &nonce, self.require_nonce)?;
-        Ok(token)
-    }
-
-    /// Builds a POST to an OAuth token endpoint on the provider's shared client.
-    ///
-    /// Token traffic does not go through [`HttpClient`](crate::transport::HttpClient)
-    /// — that client is built for authenticated, JSON-bodied backend calls,
-    /// whereas the token endpoint is unauthenticated and form-encoded. The
-    /// user-agent and timeout are attached here per request (read at call time)
-    /// so every outbound call, including credential acquisition and refresh, is
-    /// attributed consistently and bounded.
-    fn token_request(&self, token_url: &str, params: &[(&str, &str)]) -> reqwest::RequestBuilder {
-        self.client
-            .post(token_url)
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::transport::client::default_user_agent(),
-            )
-            .timeout(self.token_timeout)
-            .form(params)
-    }
-
-    async fn exchange_code_for_token(
-        &self,
-        oauth: &OAuthSection,
-        code: &str,
-        code_verifier: &str,
-        redirect_uri: &str,
-        requested_scopes: &[String],
-    ) -> Result<StoredToken> {
-        let params = [
-            ("grant_type", "authorization_code"),
-            ("client_id", &oauth.client_id),
-            ("redirect_uri", redirect_uri),
-            ("code", code),
-            ("code_verifier", code_verifier),
-        ];
-        let request = self.token_request(&oauth.token_url, &params);
-        token_endpoint::fetch_tokens(request, token_endpoint::EXCHANGE, requested_scopes).await
-    }
-
-    async fn refresh_access_token(
-        &self,
-        oauth: &OAuthSection,
-        refresh_token: &str,
-        prior_scopes: &[String],
-    ) -> Result<StoredToken> {
-        let params = [
-            ("grant_type", "refresh_token"),
-            ("client_id", &oauth.client_id),
-            ("refresh_token", refresh_token),
-        ];
-        let request = self.token_request(&oauth.token_url, &params);
-        token_endpoint::fetch_tokens(request, token_endpoint::REFRESH, prior_scopes).await
     }
 }
 

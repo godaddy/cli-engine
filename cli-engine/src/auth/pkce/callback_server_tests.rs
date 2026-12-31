@@ -6,7 +6,10 @@ use tokio::{
     task::JoinHandle,
 };
 
-use super::callback_server::{CallbackTimeouts, MAX_LIVE_CONNECTIONS, wait_for_callback};
+use super::{
+    callback_server::{CallbackTimeouts, MAX_LIVE_CONNECTIONS, wait_for_callback},
+    issuer::IssuerCheck,
+};
 use crate::Result;
 
 const OVERALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -20,14 +23,26 @@ fn timeouts(per_connection: Duration) -> CallbackTimeouts {
 
 /// Starts `wait_for_callback` on an ephemeral loopback port.
 fn start(connection_timeout: Duration) -> (SocketAddr, JoinHandle<Result<String>>) {
+    start_checking(connection_timeout, None)
+}
+
+/// [`start`], also checking the response's `iss` against `issuer`.
+fn start_checking(
+    connection_timeout: Duration,
+    issuer: Option<IssuerCheck>,
+) -> (SocketAddr, JoinHandle<Result<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
     let addr = listener.local_addr().expect("local addr");
-    let waiter = tokio::spawn(wait_for_callback(
-        listener,
-        "s1",
-        "/callback",
-        timeouts(connection_timeout),
-    ));
+    let waiter = tokio::spawn(async move {
+        wait_for_callback(
+            listener,
+            "s1",
+            "/callback",
+            issuer.as_ref(),
+            timeouts(connection_timeout),
+        )
+        .await
+    });
     (addr, waiter)
 }
 
@@ -156,6 +171,7 @@ async fn times_out_when_no_callback_arrives() {
         listener,
         "s1",
         "/callback",
+        None,
         CallbackTimeouts {
             overall: Duration::from_millis(100),
             ..CallbackTimeouts::DEFAULT
@@ -165,4 +181,120 @@ async fn times_out_when_no_callback_arrives() {
     .expect_err("should time out");
 
     assert!(err.to_string().contains("timed out"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
+// The `iss` parameter (RFC 9207)
+// ---------------------------------------------------------------------------
+
+const ISSUER: &str = "https://oauth.example.com";
+
+fn check(required: bool) -> Option<IssuerCheck> {
+    Some(if required {
+        IssuerCheck::required(ISSUER)
+    } else {
+        IssuerCheck::if_present(ISSUER)
+    })
+}
+
+/// Sends `target` to a server checking `iss`, and returns the HTTP response and
+/// how the flow ended.
+async fn callback_with_issuer(
+    required: bool,
+    target: &str,
+) -> (String, std::result::Result<String, String>) {
+    let (addr, waiter) = start_checking(CallbackTimeouts::DEFAULT.per_connection, check(required));
+    let response = get(addr, target).await;
+    let outcome = waiter.await.expect("join").map_err(|err| err.to_string());
+    (response, outcome)
+}
+
+#[tokio::test]
+async fn a_matching_issuer_returns_the_code() {
+    for required in [true, false] {
+        let (response, outcome) = callback_with_issuer(
+            required,
+            "/callback?code=abc&state=s1&iss=https%3A%2F%2Foauth.example.com",
+        )
+        .await;
+
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert_eq!(outcome.expect("code"), "abc");
+    }
+}
+
+#[tokio::test]
+async fn a_different_issuer_ends_the_flow_with_an_error_and_no_code() {
+    for required in [true, false] {
+        let (response, outcome) = callback_with_issuer(
+            required,
+            "/callback?code=abc&state=s1&iss=https%3A%2F%2Fevil.example.net",
+        )
+        .await;
+
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+        let err = outcome.expect_err("mix-up must fail the login");
+        assert!(err.contains("different issuer"), "{err}");
+        assert!(!err.contains("evil.example.net"), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn a_missing_issuer_fails_only_when_the_server_is_known_to_send_it() {
+    let target = "/callback?code=abc&state=s1";
+
+    let (response, outcome) = callback_with_issuer(true, target).await;
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(outcome.expect_err("required").contains("no issuer"));
+
+    let (response, outcome) = callback_with_issuer(false, target).await;
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert_eq!(outcome.expect("code"), "abc");
+}
+
+#[tokio::test]
+async fn a_repeated_issuer_fails_even_when_both_match() {
+    let (_, outcome) = callback_with_issuer(
+        false,
+        "/callback?code=abc&state=s1&iss=https%3A%2F%2Foauth.example.com&iss=https%3A%2F%2Foauth.example.com",
+    )
+    .await;
+
+    assert!(outcome.expect_err("repeated").contains("more than one"));
+}
+
+/// Without a check the parameter is ignored, as before.
+#[tokio::test]
+async fn no_check_ignores_whatever_issuer_arrives() {
+    let (addr, waiter) = start(CallbackTimeouts::DEFAULT.per_connection);
+
+    get(
+        addr,
+        "/callback?code=abc&state=s1&iss=https%3A%2F%2Fevil.example.net",
+    )
+    .await;
+
+    assert_eq!(waiter.await.expect("join").expect("code"), "abc");
+}
+
+/// Only a response carrying our `state` can fail the login: a request without it
+/// (a stray local connection) must not be able to end the flow by sending a bad
+/// `iss`, or anything on the machine could cancel a login.
+#[tokio::test]
+async fn a_bad_issuer_without_our_state_does_not_end_the_flow() {
+    let (addr, waiter) = start_checking(CallbackTimeouts::DEFAULT.per_connection, check(true));
+
+    let response = get(
+        addr,
+        "/callback?code=x&state=nope&iss=https%3A%2F%2Fevil.example.net",
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    get(
+        addr,
+        "/callback?code=abc&state=s1&iss=https%3A%2F%2Foauth.example.com",
+    )
+    .await;
+
+    assert_eq!(waiter.await.expect("join").expect("code"), "abc");
 }

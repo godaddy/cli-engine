@@ -8,6 +8,7 @@ use tokio::{
     task::{AbortHandle, JoinSet},
 };
 
+use super::issuer::IssuerCheck;
 use crate::{Result, error::CliCoreError};
 
 pub(super) fn emit_browser_login_prompt(url: &url::Url) {
@@ -77,7 +78,8 @@ impl CallbackTimeouts {
 /// evicted: the browser's real callback is always the newest one.
 pub(super) const MAX_LIVE_CONNECTIONS: usize = 64;
 
-/// Waits for the OAuth callback on the given listener, validates state and path.
+/// Waits for the OAuth callback on the given listener, validates state and path,
+/// and, when `issuer` is given, the response's `iss` parameter (RFC 9207).
 ///
 /// Each accepted connection is served on its own task so that stray or
 /// deliberately idle connections (port scanners, browser preconnects, a local
@@ -89,6 +91,7 @@ pub(super) async fn wait_for_callback(
     listener: TcpListener,
     expected_state: &str,
     expected_path: &str,
+    issuer: Option<&IssuerCheck>,
     timeouts: CallbackTimeouts,
 ) -> Result<String> {
     listener
@@ -99,6 +102,7 @@ pub(super) async fn wait_for_callback(
 
     let expected_state: Arc<str> = Arc::from(expected_state);
     let expected_path: Arc<str> = Arc::from(expected_path);
+    let issuer: Option<Arc<IssuerCheck>> = issuer.cloned().map(Arc::new);
     let result = tokio::time::timeout(timeouts.overall, async move {
         let mut connections = JoinSet::new();
         let slots = Arc::new(Semaphore::new(MAX_LIVE_CONNECTIONS));
@@ -112,10 +116,11 @@ pub(super) async fn wait_for_callback(
                         };
                         let state = Arc::clone(&expected_state);
                         let path = Arc::clone(&expected_path);
+                        let issuer = issuer.clone();
                         oldest_first.push_back(connections.spawn(async move {
                             let outcome = tokio::time::timeout(
                                 timeouts.per_connection,
-                                serve_connection(stream, &state, &path),
+                                serve_connection(stream, &state, &path, issuer.as_deref()),
                             )
                             .await
                             .unwrap_or(None);
@@ -173,10 +178,15 @@ async fn claim_slot(
 /// Serves one connection. Returns `Some` only for a request carrying the
 /// expected `state`, which ends the flow; anything else (wrong path, wrong
 /// state, unreadable request) returns `None` so the caller keeps listening.
+///
+/// A matching `state` with an unacceptable `iss` ends the flow with an error
+/// instead: the state shows this is the response to our request, so it is not
+/// a stray connection to wait past.
 async fn serve_connection(
     mut stream: tokio::net::TcpStream,
     expected_state: &str,
     expected_path: &str,
+    issuer: Option<&IssuerCheck>,
 ) -> Option<Result<String>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -198,18 +208,27 @@ async fn serve_connection(
 
     let code = extract_query_param(&request, "code");
     let state = extract_query_param(&request, "state");
+    let issuer_problem = issuer
+        .filter(|_| state.as_deref() == Some(expected_state))
+        .and_then(|check| check.verify(&extract_query_values(&request, "iss")).err());
 
-    let html_response = if state.as_deref() == Some(expected_state) && code.is_some() {
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
+    let html_response =
+        if state.as_deref() == Some(expected_state) && code.is_some() && issuer_problem.is_none() {
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
          <html><body>Authentication successful. You may close this window.</body></html>"
-    } else {
-        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\n\r\n\
+        } else {
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\n\r\n\
          <html><body>Authentication failed. Please try again.</body></html>"
-    };
+        };
     drop(stream.write_all(html_response.as_bytes()).await);
 
-    (state.as_deref() == Some(expected_state))
-        .then(|| code.ok_or_else(|| CliCoreError::message("no authorization code in callback")))
+    if state.as_deref() != Some(expected_state) {
+        return None;
+    }
+    Some(match issuer_problem {
+        Some(problem) => Err(problem),
+        None => code.ok_or_else(|| CliCoreError::message("no authorization code in callback")),
+    })
 }
 
 /// Extracts the path component from an HTTP request line (without query string).
@@ -226,10 +245,19 @@ pub(super) fn extract_request_path(request: &str) -> Option<String> {
 
 /// Extracts a query parameter value from an HTTP request line.
 pub(super) fn extract_query_param(request: &str, name: &str) -> Option<String> {
-    let line = request.lines().next()?;
-    let path = line.split_whitespace().nth(1)?;
-    let query = path.split_once('?')?.1;
+    extract_query_values(request, name).into_iter().next()
+}
+
+/// Every value of query parameter `name` in an HTTP request line, in order.
+fn extract_query_values(request: &str, name: &str) -> Vec<String> {
+    let query = request
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|path| path.split_once('?'))
+        .map_or("", |(_, query)| query);
     url::form_urlencoded::parse(query.as_bytes())
-        .find(|(key, _)| key == name)
+        .filter(|(key, _)| key == name)
         .map(|(_, value)| value.into_owned())
+        .collect()
 }
