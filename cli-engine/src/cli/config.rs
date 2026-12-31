@@ -453,7 +453,10 @@ impl CliConfig {
     /// hash of it in a correlation header. Nothing is sent to any endpoint the
     /// CLI was not already calling. The identity is captured when each client is
     /// created, so create clients inside command handlers, not during module
-    /// registration. See `docs/attribution.md`.
+    /// registration. It goes to every host those clients call unless the
+    /// config restricts it with
+    /// [`AttributionConfig::with_host_filter`](crate::transport::AttributionConfig::with_host_filter).
+    /// See `docs/attribution.md`.
     #[must_use]
     pub fn with_client_attribution(
         mut self,

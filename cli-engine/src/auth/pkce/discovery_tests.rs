@@ -307,6 +307,34 @@ async fn the_request_carries_the_current_user_agent_and_no_attribution_headers()
     assert!(!head.contains("abc123session"), "{head}");
 }
 
+#[tokio::test]
+// The guard serializes the process-wide identity across the awaits that follow.
+#[allow(clippy::await_holding_lock)]
+async fn an_unapproved_provider_host_sees_only_the_plain_user_agent() {
+    let _guard = crate::transport::client::UA_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _restore = crate::transport::client::RestoreDefaultUserAgent;
+
+    let (server, discovery) = setup(|_| {}).await;
+    crate::transport::client::set_client_identity(
+        "app/1 mode/agent agent/claude-code".to_owned(),
+        std::collections::BTreeMap::new(),
+        Some(crate::transport::client::AttributionScope {
+            plain_user_agent: "app/1".to_owned(),
+            host_filter: crate::transport::AttributionConfig::new()
+                .with_host_filter(|host| host == "sso.example.com")
+                .host_filter()
+                .expect("filter configured"),
+        }),
+    );
+    discovery.endpoints().await.expect("endpoints");
+
+    let head = server.last_request_headers();
+    assert!(head.contains("user-agent: app/1\r"), "{head}");
+    assert!(!head.contains("agent/claude-code"), "{head}");
+}
+
 #[test]
 fn the_discovery_url_is_the_issuer_plus_the_well_known_path() {
     for (issuer, expected) in [

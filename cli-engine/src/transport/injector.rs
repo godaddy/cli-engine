@@ -264,7 +264,7 @@ impl ClientCredentialsInjector {
                 )
                 .header(
                     reqwest::header::USER_AGENT,
-                    crate::transport::client::default_user_agent(),
+                    crate::transport::client::user_agent_for(&self.token_url),
                 )
                 .form(&form)
                 .send(),

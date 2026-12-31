@@ -179,6 +179,47 @@ fn token_request_carries_default_user_agent() {
     assert_eq!(request.timeout(), Some(&Duration::from_secs(12)));
 }
 
+/// With a host filter, the token endpoint's host decides whether the user-agent
+/// carries attribution tokens: an identity provider outside the approved hosts
+/// sees only the plain user-agent.
+#[test]
+fn token_request_applies_the_host_filter_to_the_token_endpoint() {
+    let _guard = crate::transport::client::UA_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _restore = crate::transport::client::RestoreDefaultUserAgent;
+    crate::transport::client::set_client_identity(
+        "app/1 mode/agent agent/claude-code".to_owned(),
+        std::collections::BTreeMap::new(),
+        Some(crate::transport::client::AttributionScope {
+            plain_user_agent: "app/1".to_owned(),
+            host_filter: crate::transport::AttributionConfig::new()
+                .with_host_filter(|host| host == "sso.example.com")
+                .host_filter()
+                .expect("filter configured"),
+        }),
+    );
+    let provider = test_provider();
+    let user_agent = |token_url: &str| {
+        let request = provider
+            .token_request(token_url, &[("grant_type", "refresh_token")])
+            .build()
+            .expect("token request should build");
+        request
+            .headers()
+            .get(reqwest::header::USER_AGENT)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+            .expect("token request should set a user-agent")
+    };
+
+    assert_eq!(
+        user_agent("https://sso.example.com/token"),
+        "app/1 mode/agent agent/claude-code"
+    );
+    assert_eq!(user_agent("https://login.thirdparty.test/token"), "app/1");
+}
+
 /// OAuth token requests must not hang indefinitely: the provider applies a
 /// 30s timeout by default.
 #[test]

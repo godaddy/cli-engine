@@ -260,6 +260,7 @@ mod tests {
             set_client_identity(
                 "shared/1".to_owned(),
                 [("x-shared".to_owned(), "yes".to_owned())].into(),
+                None,
             );
             let (api_url, api_server) = serve_once_after(SLOW_RESPONSE);
             let (upload_url, upload_server) = serve_once_after(SLOW_RESPONSE);
@@ -311,6 +312,7 @@ mod tests {
             set_client_identity(
                 "shared/2".to_owned(),
                 [("x-shared".to_owned(), "yes".to_owned())].into(),
+                None,
             );
             (
                 reqwest_client_builder_with(TimeoutPolicy::default().with_read(Some(SHORT)))
