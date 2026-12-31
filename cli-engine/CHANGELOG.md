@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.11.0...cli-engine-v0.11.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** upgrade keyring to 4.2 to clear the zbus and zvariant advisories ([#170](https://github.com/godaddy/cli-engine/issues/170)) ([c200860](https://github.com/godaddy/cli-engine/commit/c2008606be3416848bb23a90e385f5767b176409))
+
 ## [0.11.0](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.10.14...cli-engine-v0.11.0) (2026-12-30)
 
 
