@@ -69,6 +69,8 @@ mod auth_provider;
 #[cfg(test)]
 mod bearer_tests;
 mod callback_server;
+#[cfg(test)]
+mod callback_server_tests;
 mod credential_build;
 mod discovery;
 #[cfg(test)]
@@ -99,8 +101,8 @@ mod verify;
 mod verify_tests;
 
 use callback_server::{
-    emit_auth_complete_message, emit_browser_login_prompt, pkce_challenge, random_nonce,
-    random_state, wait_for_callback,
+    CallbackTimeouts, emit_auth_complete_message, emit_browser_login_prompt, pkce_challenge,
+    random_nonce, random_state, wait_for_callback,
 };
 pub use discovery::{OidcDiscovery, OidcEndpoints};
 pub use jwks::JwksVerifier;
@@ -918,7 +920,7 @@ impl PkceAuthProvider {
         }
 
         let code =
-            wait_for_callback(listener, &state, &callback_path, Duration::from_secs(120)).await?;
+            wait_for_callback(listener, &state, &callback_path, CallbackTimeouts::DEFAULT).await?;
         let token = self
             .exchange_code_for_token(oauth, &code, &code_verifier, &redirect_uri, scopes)
             .await?;
