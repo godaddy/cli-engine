@@ -1,8 +1,9 @@
-use std::{io::Write, net::TcpListener, time::Duration};
+use std::{io::Write, net::TcpListener, sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::Rng;
 use sha2::{Digest, Sha256};
+use tokio::task::JoinSet;
 
 use crate::{Result, error::CliCoreError};
 
@@ -49,71 +50,63 @@ pub(super) fn random_nonce() -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
+/// Upper bound on how long a single accepted connection may take to send its
+/// request and receive our response. A browser sends the redirect request
+/// immediately after connecting, so this only ever trips on idle sockets.
+const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Waits for the OAuth callback on the given listener, validates state and path.
 ///
-/// Accepts connections in a loop so that stray connections (port scanners,
-/// browser preflight requests) do not consume the single callback attempt.
-/// Uses async I/O so the future is properly cancelled on Ctrl+C.
+/// Each accepted connection is served on its own task so that stray or
+/// deliberately idle connections (port scanners, browser preconnects, a local
+/// process holding the port open) cannot delay the browser's real callback,
+/// and each is dropped after [`CONNECTION_TIMEOUT`]. Uses async I/O so the
+/// future is properly cancelled on Ctrl+C; dropping it aborts in-flight tasks.
 pub(super) async fn wait_for_callback(
     listener: TcpListener,
     expected_state: &str,
     expected_path: &str,
     timeout: Duration,
 ) -> Result<String> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
     listener
         .set_nonblocking(true)
         .map_err(|err| CliCoreError::message(format!("callback server setup failed: {err}")))?;
     let listener = tokio::net::TcpListener::from_std(listener)
         .map_err(|err| CliCoreError::message(format!("callback server setup failed: {err}")))?;
 
-    let expected_state = expected_state.to_owned();
-    let expected_path = expected_path.to_owned();
+    let expected_state: Arc<str> = Arc::from(expected_state);
+    let expected_path: Arc<str> = Arc::from(expected_path);
     let result = tokio::time::timeout(timeout, async move {
+        let mut connections = JoinSet::new();
         loop {
-            let (mut stream, _) = match listener.accept().await {
-                Ok(conn) => conn,
-                Err(_) => {
-                    // Back off before retrying so a persistent accept failure
-                    // (e.g. file-descriptor exhaustion) cannot spin the CPU until
-                    // the timeout fires. The sleep is an await point, so Ctrl+C
-                    // still cancels the flow promptly.
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    continue;
+            tokio::select! {
+                accepted = listener.accept() => match accepted {
+                    Ok((stream, _)) => {
+                        let state = Arc::clone(&expected_state);
+                        let path = Arc::clone(&expected_path);
+                        connections.spawn(async move {
+                            tokio::time::timeout(
+                                CONNECTION_TIMEOUT,
+                                serve_connection(stream, &state, &path),
+                            )
+                            .await
+                            .unwrap_or(None)
+                        });
+                    }
+                    Err(_) => {
+                        // Back off before retrying so a persistent accept failure
+                        // (e.g. file-descriptor exhaustion) cannot spin the CPU until
+                        // the timeout fires. The sleep is an await point, so Ctrl+C
+                        // still cancels the flow promptly.
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                },
+                // Disabled while the set is empty (`join_next` yields `None`).
+                Some(joined) = connections.join_next() => {
+                    if let Ok(Some(outcome)) = joined {
+                        return outcome;
+                    }
                 }
-            };
-            let mut buf = vec![0_u8; 4096];
-            let n = match stream.read(&mut buf).await {
-                Ok(0) | Err(_) => continue,
-                Ok(n) => n,
-            };
-            let request = String::from_utf8_lossy(&buf[..n]);
-
-            if extract_request_path(&request).as_deref() != Some(expected_path.as_str()) {
-                drop(
-                    stream
-                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
-                        .await,
-                );
-                continue;
-            }
-
-            let code = extract_query_param(&request, "code");
-            let state = extract_query_param(&request, "state");
-
-            let html_response = if state.as_deref() == Some(&expected_state) && code.is_some() {
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
-                 <html><body>Authentication successful. You may close this window.</body></html>"
-            } else {
-                "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\n\r\n\
-                 <html><body>Authentication failed. Please try again.</body></html>"
-            };
-            drop(stream.write_all(html_response.as_bytes()).await);
-
-            if state.as_deref() == Some(expected_state.as_str()) {
-                return code
-                    .ok_or_else(|| CliCoreError::message("no authorization code in callback"));
             }
         }
     })
@@ -125,6 +118,48 @@ pub(super) async fn wait_for_callback(
             "timed out waiting for OAuth callback",
         )),
     }
+}
+
+/// Serves one connection. Returns `Some` only for a request carrying the
+/// expected `state`, which ends the flow; anything else (wrong path, wrong
+/// state, unreadable request) returns `None` so the caller keeps listening.
+async fn serve_connection(
+    mut stream: tokio::net::TcpStream,
+    expected_state: &str,
+    expected_path: &str,
+) -> Option<Result<String>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut buf = vec![0_u8; 4096];
+    let n = match stream.read(&mut buf).await {
+        Ok(0) | Err(_) => return None,
+        Ok(n) => n,
+    };
+    let request = String::from_utf8_lossy(&buf[..n]);
+
+    if extract_request_path(&request).as_deref() != Some(expected_path) {
+        drop(
+            stream
+                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                .await,
+        );
+        return None;
+    }
+
+    let code = extract_query_param(&request, "code");
+    let state = extract_query_param(&request, "state");
+
+    let html_response = if state.as_deref() == Some(expected_state) && code.is_some() {
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
+         <html><body>Authentication successful. You may close this window.</body></html>"
+    } else {
+        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\n\r\n\
+         <html><body>Authentication failed. Please try again.</body></html>"
+    };
+    drop(stream.write_all(html_response.as_bytes()).await);
+
+    (state.as_deref() == Some(expected_state))
+        .then(|| code.ok_or_else(|| CliCoreError::message("no authorization code in callback")))
 }
 
 /// Extracts the path component from an HTTP request line (without query string).

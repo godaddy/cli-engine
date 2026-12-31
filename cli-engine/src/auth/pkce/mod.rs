@@ -69,6 +69,8 @@ mod auth_provider;
 #[cfg(test)]
 mod bearer_tests;
 mod callback_server;
+#[cfg(test)]
+mod callback_server_tests;
 mod credential_build;
 mod discovery;
 #[cfg(test)]
