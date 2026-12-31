@@ -132,7 +132,10 @@ pub(crate) fn set_client_identity(
 /// `None` (the caller cannot say where it is going), gets the plain user-agent
 /// and no headers.
 pub(crate) fn client_identity_for(url: Option<&str>) -> (String, BTreeMap<String, String>) {
-    let Ok(identity) = client_identity().read() else {
+    // Copy the identity out and release the lock before running the CLI's
+    // filter: a filter that re-enters this module (for example by calling
+    // `set_default_user_agent`) would otherwise deadlock on the write lock.
+    let Ok(identity) = client_identity().read().map(|identity| identity.clone()) else {
         return (BUILTIN_DEFAULT_USER_AGENT.to_owned(), BTreeMap::new());
     };
     if let Some(scope) = &identity.scope
@@ -142,7 +145,7 @@ pub(crate) fn client_identity_for(url: Option<&str>) -> (String, BTreeMap<String
     {
         return (scope.plain_user_agent.clone(), BTreeMap::new());
     }
-    (identity.user_agent.clone(), identity.headers.clone())
+    (identity.user_agent, identity.headers)
 }
 
 /// The lowercased host of `url`, or `None` when it does not parse or has none.

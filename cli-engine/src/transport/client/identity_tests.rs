@@ -225,3 +225,77 @@ fn setting_the_user_agent_clears_the_host_scope() {
     assert_eq!(user_agent, "other/2");
     assert!(headers.is_empty());
 }
+
+/// The filter is the CLI's code, so it may touch the process identity itself;
+/// it must not run under the identity lock.
+#[test]
+fn a_filter_that_reenters_the_identity_does_not_deadlock() {
+    let _guard = UA_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _restore = RestoreDefaultUserAgent;
+    let filter = AttributionConfig::new()
+        .with_host_filter(|_| {
+            set_default_user_agent("reentrant/1");
+            true
+        })
+        .host_filter()
+        .expect("filter configured");
+    set_client_identity(
+        FULL_UA.to_owned(),
+        BTreeMap::new(),
+        Some(AttributionScope {
+            plain_user_agent: PLAIN_UA.to_owned(),
+            host_filter: filter,
+        }),
+    );
+
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(done.send(client_identity_for(Some("https://api.example.com/"))));
+    });
+
+    // Only that it returns is asserted: other tests build clients without this
+    // lock and can run the re-entrant filter, rewriting the identity under us.
+    result
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("client_identity_for hung: the filter ran under the identity lock");
+}
+
+/// Concatenating a path that does not start with `/` can name another host
+/// (`api.example.com` + `.evil.test/`), which would send both the credential
+/// and the attribution the base URL's host was approved for to that host.
+#[tokio::test]
+async fn a_path_cannot_move_the_request_to_another_host() {
+    let client = HttpClientBuilder::new("https://api.example.com", Arc::new(NoopInjector)).build();
+
+    for path in [".evil.test/", "@evil.test/x", ":8443@evil.test/"] {
+        let error = client
+            .get_bytes(path)
+            .await
+            .expect_err("a host-changing path must be rejected before any request");
+        assert!(
+            error.to_string().contains("changes the host"),
+            "{path}: {error}"
+        );
+    }
+}
+
+#[test]
+fn ordinary_paths_keep_the_base_origin() {
+    let client =
+        HttpClientBuilder::new("https://api.example.com/v1", Arc::new(NoopInjector)).build();
+
+    for (path, expected) in [
+        ("/items", "https://api.example.com/v1/items"),
+        (
+            "/items?q=a@b.test",
+            "https://api.example.com/v1/items?q=a@b.test",
+        ),
+        ("", "https://api.example.com/v1"),
+        // Same origin: this is a path on the base host, not a network-path reference.
+        ("//evil.test/", "https://api.example.com/v1//evil.test/"),
+    ] {
+        assert_eq!(client.request_url(path).expect("same origin"), expected);
+    }
+}
