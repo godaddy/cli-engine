@@ -1,9 +1,12 @@
-use std::{io::Write, net::TcpListener, sync::Arc, time::Duration};
+use std::{collections::VecDeque, io::Write, net::TcpListener, sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::Rng;
 use sha2::{Digest, Sha256};
-use tokio::task::JoinSet;
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    task::{AbortHandle, JoinSet},
+};
 
 use crate::{Result, error::CliCoreError};
 
@@ -55,12 +58,18 @@ pub(super) fn random_nonce() -> String {
 /// immediately after connecting, so this only ever trips on idle sockets.
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Cap on simultaneously served connections, so a flood of idle sockets cannot
+/// exhaust the process's file descriptors. At the cap the oldest connection is
+/// evicted: the browser's real callback is always the newest one.
+pub(super) const MAX_LIVE_CONNECTIONS: usize = 64;
+
 /// Waits for the OAuth callback on the given listener, validates state and path.
 ///
 /// Each accepted connection is served on its own task so that stray or
 /// deliberately idle connections (port scanners, browser preconnects, a local
 /// process holding the port open) cannot delay the browser's real callback,
-/// and each is dropped after [`CONNECTION_TIMEOUT`]. Uses async I/O so the
+/// and each is dropped after [`CONNECTION_TIMEOUT`], with at most
+/// [`MAX_LIVE_CONNECTIONS`] live at once. Uses async I/O so the
 /// future is properly cancelled on Ctrl+C; dropping it aborts in-flight tasks.
 pub(super) async fn wait_for_callback(
     listener: TcpListener,
@@ -78,20 +87,27 @@ pub(super) async fn wait_for_callback(
     let expected_path: Arc<str> = Arc::from(expected_path);
     let result = tokio::time::timeout(timeout, async move {
         let mut connections = JoinSet::new();
+        let slots = Arc::new(Semaphore::new(MAX_LIVE_CONNECTIONS));
+        let mut oldest_first: VecDeque<AbortHandle> = VecDeque::new();
         loop {
             tokio::select! {
                 accepted = listener.accept() => match accepted {
                     Ok((stream, _)) => {
+                        let Some(permit) = claim_slot(&slots, &mut oldest_first).await else {
+                            continue;
+                        };
                         let state = Arc::clone(&expected_state);
                         let path = Arc::clone(&expected_path);
-                        connections.spawn(async move {
-                            tokio::time::timeout(
+                        oldest_first.push_back(connections.spawn(async move {
+                            let outcome = tokio::time::timeout(
                                 CONNECTION_TIMEOUT,
                                 serve_connection(stream, &state, &path),
                             )
                             .await
-                            .unwrap_or(None)
-                        });
+                            .unwrap_or(None);
+                            drop(permit);
+                            outcome
+                        }));
                     }
                     Err(_) => {
                         // Back off before retrying so a persistent accept failure
@@ -118,6 +134,26 @@ pub(super) async fn wait_for_callback(
             "timed out waiting for OAuth callback",
         )),
     }
+}
+
+/// Reserves a connection slot, evicting the oldest live connection when all
+/// slots are taken. Aborting a task drops its stream and permit, which frees
+/// the slot the final `acquire_owned` waits on.
+async fn claim_slot(
+    slots: &Arc<Semaphore>,
+    oldest_first: &mut VecDeque<AbortHandle>,
+) -> Option<OwnedSemaphorePermit> {
+    while oldest_first.front().is_some_and(AbortHandle::is_finished) {
+        oldest_first.pop_front();
+    }
+    if let Ok(permit) = Arc::clone(slots).try_acquire_owned() {
+        return Some(permit);
+    }
+    if let Some(oldest) = oldest_first.pop_front() {
+        oldest.abort();
+    }
+    // Only fails if the semaphore is closed, which never happens here.
+    Arc::clone(slots).acquire_owned().await.ok()
 }
 
 /// Serves one connection. Returns `Some` only for a request carrying the

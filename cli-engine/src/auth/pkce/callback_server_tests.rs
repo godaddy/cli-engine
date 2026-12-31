@@ -5,7 +5,7 @@ use tokio::{
     net::TcpStream,
 };
 
-use super::callback_server::wait_for_callback;
+use super::callback_server::{MAX_LIVE_CONNECTIONS, wait_for_callback};
 
 const OVERALL_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -94,6 +94,42 @@ async fn idle_connections_do_not_block_the_real_callback() {
     .await
     .expect("real callback was served while idle connections were open");
 
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert_eq!(waiter.await.expect("join").expect("code"), "abc");
+    drop(idle);
+}
+
+/// Past the connection cap the oldest idle connection is evicted (closed by
+/// the server) rather than left to pin a file descriptor until its timeout,
+/// and the real callback is still served.
+#[tokio::test]
+async fn idle_flood_past_the_cap_evicts_the_oldest_connection() {
+    let (listener, addr) = bind();
+    let waiter = tokio::spawn(wait_for_callback(
+        listener,
+        "s1",
+        "/callback",
+        OVERALL_TIMEOUT,
+    ));
+    let mut idle = Vec::new();
+    for _ in 0..=MAX_LIVE_CONNECTIONS {
+        idle.push(TcpStream::connect(addr).await.expect("idle connect"));
+    }
+
+    // The per-connection timeout is 5s, so a close well inside 2s can only be
+    // an eviction.
+    let mut byte = [0_u8; 1];
+    let closed = tokio::time::timeout(Duration::from_secs(2), idle[0].read(&mut byte))
+        .await
+        .expect("oldest idle connection was evicted");
+    assert!(matches!(closed, Ok(0) | Err(_)), "{closed:?}");
+
+    let response = tokio::time::timeout(
+        Duration::from_secs(2),
+        get(addr, "/callback?code=abc&state=s1"),
+    )
+    .await
+    .expect("real callback was served during the flood");
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
     assert_eq!(waiter.await.expect("join").expect("code"), "abc");
     drop(idle);
