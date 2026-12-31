@@ -101,8 +101,8 @@ mod verify;
 mod verify_tests;
 
 use callback_server::{
-    emit_auth_complete_message, emit_browser_login_prompt, pkce_challenge, random_nonce,
-    random_state, wait_for_callback,
+    CONNECTION_TIMEOUT, emit_auth_complete_message, emit_browser_login_prompt, pkce_challenge,
+    random_nonce, random_state, wait_for_callback,
 };
 pub use discovery::{OidcDiscovery, OidcEndpoints};
 pub use jwks::JwksVerifier;
@@ -919,8 +919,14 @@ impl PkceAuthProvider {
             tracing::debug!(error = %err, "failed to auto-open the browser for authentication");
         }
 
-        let code =
-            wait_for_callback(listener, &state, &callback_path, Duration::from_secs(120)).await?;
+        let code = wait_for_callback(
+            listener,
+            &state,
+            &callback_path,
+            Duration::from_secs(120),
+            CONNECTION_TIMEOUT,
+        )
+        .await?;
         let token = self
             .exchange_code_for_token(oauth, &code, &code_verifier, &redirect_uri, scopes)
             .await?;

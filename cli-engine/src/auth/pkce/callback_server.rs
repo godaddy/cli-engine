@@ -56,7 +56,7 @@ pub(super) fn random_nonce() -> String {
 /// Upper bound on how long a single accepted connection may take to send its
 /// request and receive our response. A browser sends the redirect request
 /// immediately after connecting, so this only ever trips on idle sockets.
-const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Cap on simultaneously served connections, so a flood of idle sockets cannot
 /// exhaust the process's file descriptors. At the cap the oldest connection is
@@ -68,7 +68,8 @@ pub(super) const MAX_LIVE_CONNECTIONS: usize = 64;
 /// Each accepted connection is served on its own task so that stray or
 /// deliberately idle connections (port scanners, browser preconnects, a local
 /// process holding the port open) cannot delay the browser's real callback,
-/// and each is dropped after [`CONNECTION_TIMEOUT`], with at most
+/// and each is dropped after `connection_timeout` (callers pass
+/// [`CONNECTION_TIMEOUT`]), with at most
 /// [`MAX_LIVE_CONNECTIONS`] live at once. Uses async I/O so the
 /// future is properly cancelled on Ctrl+C; dropping it aborts in-flight tasks.
 pub(super) async fn wait_for_callback(
@@ -76,6 +77,7 @@ pub(super) async fn wait_for_callback(
     expected_state: &str,
     expected_path: &str,
     timeout: Duration,
+    connection_timeout: Duration,
 ) -> Result<String> {
     listener
         .set_nonblocking(true)
@@ -100,7 +102,7 @@ pub(super) async fn wait_for_callback(
                         let path = Arc::clone(&expected_path);
                         oldest_first.push_back(connections.spawn(async move {
                             let outcome = tokio::time::timeout(
-                                CONNECTION_TIMEOUT,
+                                connection_timeout,
                                 serve_connection(stream, &state, &path),
                             )
                             .await
