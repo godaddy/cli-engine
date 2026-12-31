@@ -226,6 +226,8 @@ fn setting_the_user_agent_clears_the_host_scope() {
     assert!(headers.is_empty());
 }
 
+const REENTRANT_THREAD: &str = "reentrant-filter-test";
+
 /// The filter is the CLI's code, so it may touch the process identity itself;
 /// it must not run under the identity lock.
 #[test]
@@ -236,7 +238,12 @@ fn a_filter_that_reenters_the_identity_does_not_deadlock() {
     let _restore = RestoreDefaultUserAgent;
     let filter = AttributionConfig::new()
         .with_host_filter(|_| {
-            set_default_user_agent("reentrant/1");
+            // Other tests build clients without the lock and can snapshot this
+            // filter, then run it after this test has finished. Acting only on
+            // the test's own thread keeps it from rewriting their identity.
+            if std::thread::current().name() == Some(REENTRANT_THREAD) {
+                set_default_user_agent("reentrant/1");
+            }
             true
         })
         .host_filter()
@@ -251,12 +258,15 @@ fn a_filter_that_reenters_the_identity_does_not_deadlock() {
     );
 
     let (done, result) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        drop(done.send(client_identity_for(Some("https://api.example.com/"))));
-    });
+    std::thread::Builder::new()
+        .name(REENTRANT_THREAD.to_owned())
+        .spawn(move || {
+            drop(done.send(client_identity_for(Some("https://api.example.com/"))));
+        })
+        .expect("spawn test thread");
 
-    // Only that it returns is asserted: other tests build clients without this
-    // lock and can run the re-entrant filter, rewriting the identity under us.
+    // Only that it returns is asserted: another test's constructor can still
+    // run the filter on its own thread and see this scope.
     result
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("client_identity_for hung: the filter ran under the identity lock");
