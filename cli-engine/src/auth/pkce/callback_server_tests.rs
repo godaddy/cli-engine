@@ -6,10 +6,17 @@ use tokio::{
     task::JoinHandle,
 };
 
-use super::callback_server::{CONNECTION_TIMEOUT, MAX_LIVE_CONNECTIONS, wait_for_callback};
+use super::callback_server::{CallbackTimeouts, MAX_LIVE_CONNECTIONS, wait_for_callback};
 use crate::Result;
 
 const OVERALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn timeouts(per_connection: Duration) -> CallbackTimeouts {
+    CallbackTimeouts {
+        overall: OVERALL_TIMEOUT,
+        per_connection,
+    }
+}
 
 /// Starts `wait_for_callback` on an ephemeral loopback port.
 fn start(connection_timeout: Duration) -> (SocketAddr, JoinHandle<Result<String>>) {
@@ -19,8 +26,7 @@ fn start(connection_timeout: Duration) -> (SocketAddr, JoinHandle<Result<String>
         listener,
         "s1",
         "/callback",
-        OVERALL_TIMEOUT,
-        connection_timeout,
+        timeouts(connection_timeout),
     ));
     (addr, waiter)
 }
@@ -51,7 +57,7 @@ async fn closed_within(stream: &mut TcpStream, within: Duration) -> bool {
 
 #[tokio::test]
 async fn returns_code_for_matching_state() {
-    let (addr, waiter) = start(CONNECTION_TIMEOUT);
+    let (addr, waiter) = start(CallbackTimeouts::DEFAULT.per_connection);
 
     let response = get(addr, "/callback?code=abc&state=s1").await;
 
@@ -61,7 +67,7 @@ async fn returns_code_for_matching_state() {
 
 #[tokio::test]
 async fn wrong_path_and_wrong_state_do_not_end_the_flow() {
-    let (addr, waiter) = start(CONNECTION_TIMEOUT);
+    let (addr, waiter) = start(CallbackTimeouts::DEFAULT.per_connection);
 
     assert!(
         get(addr, "/other?code=x&state=s1")
@@ -82,7 +88,7 @@ async fn wrong_path_and_wrong_state_do_not_end_the_flow() {
 /// sends a request) must not block the browser's real callback.
 #[tokio::test]
 async fn idle_connections_do_not_block_the_real_callback() {
-    let (addr, waiter) = start(CONNECTION_TIMEOUT);
+    let (addr, waiter) = start(CallbackTimeouts::DEFAULT.per_connection);
     let mut idle = Vec::new();
     for _ in 0..8 {
         idle.push(TcpStream::connect(addr).await.expect("idle connect"));
@@ -150,8 +156,10 @@ async fn times_out_when_no_callback_arrives() {
         listener,
         "s1",
         "/callback",
-        Duration::from_millis(100),
-        CONNECTION_TIMEOUT,
+        CallbackTimeouts {
+            overall: Duration::from_millis(100),
+            ..CallbackTimeouts::DEFAULT
+        },
     )
     .await
     .expect_err("should time out");

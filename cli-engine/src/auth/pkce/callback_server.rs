@@ -53,10 +53,24 @@ pub(super) fn random_nonce() -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Upper bound on how long a single accepted connection may take to send its
-/// request and receive our response. A browser sends the redirect request
-/// immediately after connecting, so this only ever trips on idle sockets.
-pub(super) const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
+/// Deadlines for [`wait_for_callback`].
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CallbackTimeouts {
+    /// How long the whole login waits for the browser to complete the redirect.
+    pub(super) overall: Duration,
+    /// Upper bound on how long a single accepted connection may take to send
+    /// its request and receive our response. A browser sends the redirect
+    /// request immediately after connecting, so this only ever trips on idle
+    /// sockets.
+    pub(super) per_connection: Duration,
+}
+
+impl CallbackTimeouts {
+    pub(super) const DEFAULT: Self = Self {
+        overall: Duration::from_secs(120),
+        per_connection: Duration::from_secs(5),
+    };
+}
 
 /// Cap on simultaneously served connections, so a flood of idle sockets cannot
 /// exhaust the process's file descriptors. At the cap the oldest connection is
@@ -68,16 +82,14 @@ pub(super) const MAX_LIVE_CONNECTIONS: usize = 64;
 /// Each accepted connection is served on its own task so that stray or
 /// deliberately idle connections (port scanners, browser preconnects, a local
 /// process holding the port open) cannot delay the browser's real callback,
-/// and each is dropped after `connection_timeout` (callers pass
-/// [`CONNECTION_TIMEOUT`]), with at most
+/// and each is dropped after [`CallbackTimeouts::per_connection`], with at most
 /// [`MAX_LIVE_CONNECTIONS`] live at once. Uses async I/O so the
 /// future is properly cancelled on Ctrl+C; dropping it aborts in-flight tasks.
 pub(super) async fn wait_for_callback(
     listener: TcpListener,
     expected_state: &str,
     expected_path: &str,
-    timeout: Duration,
-    connection_timeout: Duration,
+    timeouts: CallbackTimeouts,
 ) -> Result<String> {
     listener
         .set_nonblocking(true)
@@ -87,7 +99,7 @@ pub(super) async fn wait_for_callback(
 
     let expected_state: Arc<str> = Arc::from(expected_state);
     let expected_path: Arc<str> = Arc::from(expected_path);
-    let result = tokio::time::timeout(timeout, async move {
+    let result = tokio::time::timeout(timeouts.overall, async move {
         let mut connections = JoinSet::new();
         let slots = Arc::new(Semaphore::new(MAX_LIVE_CONNECTIONS));
         let mut oldest_first: VecDeque<AbortHandle> = VecDeque::new();
@@ -102,7 +114,7 @@ pub(super) async fn wait_for_callback(
                         let path = Arc::clone(&expected_path);
                         oldest_first.push_back(connections.spawn(async move {
                             let outcome = tokio::time::timeout(
-                                connection_timeout,
+                                timeouts.per_connection,
                                 serve_connection(stream, &state, &path),
                             )
                             .await
