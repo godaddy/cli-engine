@@ -7,7 +7,10 @@ use tokio::{
 };
 
 use super::{
-    callback_server::{CallbackTimeouts, MAX_LIVE_CONNECTIONS, wait_for_callback},
+    callback_server::{
+        CallbackTimeouts, MAX_DISCARDED_BYTES, MAX_LIVE_CONNECTIONS, discard_buffered,
+        wait_for_callback,
+    },
     issuer::IssuerCheck,
 };
 use crate::Result;
@@ -391,4 +394,32 @@ async fn an_unfinished_request_line_is_dropped_at_the_connection_deadline() {
     .await;
 
     assert_eq!(waiter.await.expect("join").expect("code"), "abc");
+}
+
+/// Draining what a peer has already sent stops at a budget: the loop has no await
+/// point, so one that kept going while the peer kept writing could not be cut short
+/// by the connection timeout. More than the budget is already buffered here, and
+/// the rest must be left unread.
+#[tokio::test]
+async fn discarding_buffered_bytes_stops_at_a_budget() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let mut client = TcpStream::connect(listener.local_addr().expect("addr"))
+        .await
+        .expect("connect");
+    let (server, _) = listener.accept().await.expect("accept");
+    client
+        .write_all(&vec![b'x'; 4 * MAX_DISCARDED_BYTES])
+        .await
+        .expect("send");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    discard_buffered(&server);
+
+    let mut rest = [0_u8; 1024];
+    assert!(
+        matches!(server.try_read(&mut rest), Ok(n) if n > 0),
+        "everything buffered was discarded, so the drain has no bound"
+    );
 }

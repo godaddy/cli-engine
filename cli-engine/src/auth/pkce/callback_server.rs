@@ -269,10 +269,24 @@ async fn read_request_line(stream: &mut tokio::net::TcpStream) -> Option<String>
     }
 }
 
+/// Most bytes [`discard_buffered`] throws away: room for any browser's headers.
+pub(super) const MAX_DISCARDED_BYTES: usize = 16 * 1024;
+
 /// Discards what the peer has already sent, without waiting for more.
-fn discard_buffered(stream: &tokio::net::TcpStream) {
+///
+/// Bounded, because the loop has no await point: a peer that keeps writing as fast
+/// as this drains would otherwise hold the worker forever, out of reach of the
+/// per-connection timeout and of task abort, which act only at await points.
+pub(super) fn discard_buffered(stream: &tokio::net::TcpStream) {
     let mut scratch = [0_u8; 1024];
-    while matches!(stream.try_read(&mut scratch), Ok(n) if n > 0) {}
+    let mut budget = MAX_DISCARDED_BYTES;
+    while budget > 0 {
+        let len = budget.min(scratch.len());
+        match stream.try_read(&mut scratch[..len]) {
+            Ok(n) if n > 0 => budget -= n,
+            _ => break,
+        }
+    }
 }
 
 /// Extracts the path component from an HTTP request line (without query string).
