@@ -34,6 +34,7 @@ pub struct OidcEndpoints {
     authorization_endpoint: String,
     token_endpoint: String,
     jwks_uri: String,
+    iss_parameter_supported: bool,
 }
 
 impl OidcEndpoints {
@@ -60,6 +61,13 @@ impl OidcEndpoints {
     pub fn jwks_uri(&self) -> &str {
         &self.jwks_uri
     }
+
+    /// Whether the document says authorization responses carry the issuer in an `iss`
+    /// parameter (`authorization_response_iss_parameter_supported`, RFC 9207). A
+    /// document that does not say so is taken as not supporting it.
+    pub(super) fn iss_parameter_supported(&self) -> bool {
+        self.iss_parameter_supported
+    }
 }
 
 /// What the document is parsed into. Every field is optional here so that a missing
@@ -70,6 +78,7 @@ struct Document {
     authorization_endpoint: Option<String>,
     token_endpoint: Option<String>,
     jwks_uri: Option<String>,
+    authorization_response_iss_parameter_supported: Option<bool>,
 }
 
 /// Resolves and remembers one issuer's endpoints.
@@ -250,6 +259,11 @@ impl OidcDiscovery {
         }
     }
 
+    /// The endpoints, if a fetch has already succeeded. Never fetches.
+    pub(super) fn fetched(&self) -> Option<&OidcEndpoints> {
+        self.endpoints.get()
+    }
+
     /// The URL of the discovery document: the issuer with
     /// `/.well-known/openid-configuration` appended, whatever path the issuer has.
     pub(super) fn discovery_url(&self) -> String {
@@ -288,6 +302,9 @@ impl OidcDiscovery {
             )?,
             token_endpoint: self.endpoint(document.token_endpoint, "token_endpoint", "token")?,
             jwks_uri: self.endpoint(document.jwks_uri, "jwks_uri", "key-set")?,
+            iss_parameter_supported: document
+                .authorization_response_iss_parameter_supported
+                .unwrap_or(false),
         })
     }
 

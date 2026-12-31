@@ -770,16 +770,16 @@ async fn a_code_exchange_is_never_forwarded_by_a_redirect_from_the_token_endpoin
         );
         let oauth = provider.effective_oauth("dev").expect("oauth");
 
-        provider
-            .exchange_code_for_token(
-                &oauth,
-                "the-code",
-                "the-verifier",
-                "http://127.0.0.1/cb",
-                &[],
-            )
-            .await
-            .expect_err("a redirected exchange must not succeed");
+        super::login_flow::exchange_code_for_token(
+            &provider,
+            &oauth,
+            "the-code",
+            "the-verifier",
+            "http://127.0.0.1/cb",
+            &[],
+        )
+        .await
+        .expect_err("a redirected exchange must not succeed");
 
         assert_eq!(server.hits_for("/token"), 1, "{status}");
         assert_eq!(
@@ -847,4 +847,119 @@ async fn a_token_only_override_still_discovers_the_authorization_endpoint_for_lo
     let oauth = provider.resolved_oauth("dev").await.expect("resolved");
     assert_eq!(oauth.auth_url, server.url("/authorize"));
     assert_eq!(oauth.token_url, "https://override.example.com/token");
+}
+
+// ---------------------------------------------------------------------------
+// The issuer a login response must name (RFC 9207)
+// ---------------------------------------------------------------------------
+
+use super::issuer::IssuerCheck;
+
+#[tokio::test]
+async fn the_document_says_whether_responses_carry_an_issuer() {
+    for (value, supported) in [
+        (Some(json!(true)), true),
+        (Some(json!(false)), false),
+        (None, false),
+    ] {
+        let (_server, discovery) = setup(|doc| {
+            if let Some(value) = value {
+                doc["authorization_response_iss_parameter_supported"] = value;
+            }
+        })
+        .await;
+
+        let endpoints = discovery.endpoints().await.expect("endpoints");
+        assert_eq!(endpoints.iss_parameter_supported(), supported);
+    }
+}
+
+#[tokio::test]
+async fn a_flag_that_is_not_a_boolean_is_rejected_not_read_as_unsupported() {
+    let (_server, discovery) =
+        setup(|doc| doc["authorization_response_iss_parameter_supported"] = json!("true")).await;
+
+    assert!(discovery.endpoints().await.is_err());
+}
+
+/// The check a login with `provider` would make, after resolving its endpoints.
+async fn issuer_check_for(provider: &PkceAuthProvider) -> Option<IssuerCheck> {
+    let oauth = provider.resolved_oauth("dev").await.expect("resolved");
+    super::login_flow::issuer_check(provider, &oauth)
+}
+
+#[tokio::test]
+async fn a_server_that_advertises_iss_must_send_it_under_discovery() {
+    let (server, discovery) =
+        setup(|doc| doc["authorization_response_iss_parameter_supported"] = json!(true)).await;
+    let (provider, _storage) = discovery_provider(discovery);
+
+    assert_eq!(
+        issuer_check_for(&provider).await,
+        Some(IssuerCheck::required(server.url("")))
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_advertise_iss_is_held_to_it_only_when_it_sends_one() {
+    let (server, discovery) = setup(|_| {}).await;
+    let (provider, _storage) = discovery_provider(discovery);
+
+    assert_eq!(
+        issuer_check_for(&provider).await,
+        Some(IssuerCheck::if_present(server.url("")))
+    );
+}
+
+#[tokio::test]
+async fn an_overridden_authorization_endpoint_is_not_checked_against_the_discovered_issuer() {
+    let (_server, discovery) =
+        setup(|doc| doc["authorization_response_iss_parameter_supported"] = json!(true)).await;
+    let environments = Arc::new(Environments::new("dev").with_environment(
+        "dev",
+        EnvTable::new().with("auth_url", "https://override.example.com/auth"),
+    ));
+    let provider = PkceAuthProvider::new("test", "", "", "client-id", &["openid"])
+        .with_environments(environments)
+        .with_oidc_discovery(Arc::new(discovery));
+
+    assert_eq!(issuer_check_for(&provider).await, None);
+}
+
+#[tokio::test]
+async fn without_discovery_or_an_expected_issuer_nothing_is_checked() {
+    let provider = PkceAuthProvider::new(
+        "test",
+        "https://x/auth",
+        "https://x/token",
+        "id",
+        &["openid"],
+    );
+
+    assert_eq!(issuer_check_for(&provider).await, None);
+}
+
+#[tokio::test]
+async fn an_expected_issuer_is_required_with_or_without_discovery() {
+    let provider = PkceAuthProvider::new(
+        "test",
+        "https://x/auth",
+        "https://x/token",
+        "id",
+        &["openid"],
+    )
+    .with_expected_issuer("https://oauth.example.com");
+    assert_eq!(
+        issuer_check_for(&provider).await,
+        Some(IssuerCheck::required("https://oauth.example.com"))
+    );
+
+    let (_server, discovery) = setup(|_| {}).await;
+    let (provider, _storage) = discovery_provider(discovery);
+    let provider = provider.with_expected_issuer("https://oauth.example.com");
+    assert_eq!(
+        issuer_check_for(&provider).await,
+        Some(IssuerCheck::required("https://oauth.example.com")),
+        "an explicit issuer takes the place of the discovered one"
+    );
 }

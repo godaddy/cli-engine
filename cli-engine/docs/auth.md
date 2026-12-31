@@ -300,6 +300,18 @@ let provider = PkceAuthProvider::new("idp", "", "", "my-client-id", &["openid"])
 A discovery failure while verifying is reported as unavailable, not as a bad token, so it does not start a new
 login.
 
+### Checking The Issuer Of The Login Response
+
+An authorization server can name itself in the `iss` parameter of the response it redirects back with (RFC 9207). A login that checks it cannot be tricked into accepting a response, and redeeming its code, from a server other than the one the login was sent to (a mix-up attack).
+
+- Under `with_oidc_discovery`, the check is made automatically against the discovered issuer. If the document sets `authorization_response_iss_parameter_supported` to `true`, a response without `iss` is rejected. Otherwise `iss` may be absent, but one that is present must match.
+- Without discovery, `PkceAuthProvider::with_expected_issuer` turns it on for a server known to send `iss`, and a response without it is rejected. It also replaces the discovered issuer, if there is one.
+- The comparison is exact, with no normalization, and an `iss` that is repeated is rejected.
+- Only the response to this login can fail it, so a stray request to the loopback port cannot cancel a login by sending a bad `iss`. A mismatch ends the login with an error that does not echo the received value, and nothing is stored.
+- An environment that overrides `auth_url` points the login at a different server than the discovery document describes, so the discovered issuer is not applied to it.
+
+With neither configured, nothing is checked, as before.
+
 ### Verifying The id_token
 
 By default the provider decodes id_token and access-token claims without checking anything about them. That is fine for showing who is logged in, but not for a decision such as authorization: the stored copy is writable by anything running as the user, so a forged `email` in it would be believed.
