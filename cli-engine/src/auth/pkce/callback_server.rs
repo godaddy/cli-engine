@@ -188,14 +188,9 @@ async fn serve_connection(
     expected_path: &str,
     issuer: Option<&IssuerCheck>,
 ) -> Option<Result<String>> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
 
-    let mut buf = vec![0_u8; 4096];
-    let n = match stream.read(&mut buf).await {
-        Ok(0) | Err(_) => return None,
-        Ok(n) => n,
-    };
-    let request = String::from_utf8_lossy(&buf[..n]);
+    let request = read_request_line(&mut stream).await?;
 
     if extract_request_path(&request).as_deref() != Some(expected_path) {
         drop(
@@ -229,6 +224,55 @@ async fn serve_connection(
         Some(problem) => Err(problem),
         None => code.ok_or_else(|| CliCoreError::message("no authorization code in callback")),
     })
+}
+
+/// Longest request line accepted. Real callbacks are a few hundred bytes; this
+/// matches the limit common HTTP servers apply.
+const MAX_REQUEST_LINE_BYTES: usize = 8 * 1024;
+
+/// Reads from `stream` until the request line is complete.
+///
+/// The whole line is needed before any parameter is judged: a request split across
+/// TCP segments must not fail for a parameter still in flight, and a parameter past
+/// a fixed-size prefix (a second `iss`) must not hide from validation. Returns
+/// `None` for a stream that closes or errors first, or whose line exceeds
+/// [`MAX_REQUEST_LINE_BYTES`] (answered with 414). A client that never finishes the
+/// line is bounded by the caller's per-connection deadline.
+///
+/// Whatever else the client has already sent (its headers) is discarded before this
+/// returns: closing a socket that still holds unread data resets the connection,
+/// and a browser that sees the reset may drop our response page.
+async fn read_request_line(stream: &mut tokio::net::TcpStream) -> Option<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0_u8; 1024];
+    loop {
+        let end = buf.iter().position(|byte| *byte == b'\n');
+        if end.unwrap_or(buf.len()) > MAX_REQUEST_LINE_BYTES {
+            discard_buffered(stream);
+            drop(
+                stream
+                    .write_all(b"HTTP/1.1 414 URI Too Long\r\nContent-Length: 0\r\n\r\n")
+                    .await,
+            );
+            return None;
+        }
+        if let Some(end) = end {
+            discard_buffered(stream);
+            return Some(String::from_utf8_lossy(&buf[..end]).into_owned());
+        }
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+}
+
+/// Discards what the peer has already sent, without waiting for more.
+fn discard_buffered(stream: &tokio::net::TcpStream) {
+    let mut scratch = [0_u8; 1024];
+    while matches!(stream.try_read(&mut scratch), Ok(n) if n > 0) {}
 }
 
 /// Extracts the path component from an HTTP request line (without query string).

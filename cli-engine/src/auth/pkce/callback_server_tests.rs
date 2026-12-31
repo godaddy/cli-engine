@@ -298,3 +298,97 @@ async fn a_bad_issuer_without_our_state_does_not_end_the_flow() {
 
     assert_eq!(waiter.await.expect("join").expect("code"), "abc");
 }
+
+// ---------------------------------------------------------------------------
+// Reading the whole request line
+// ---------------------------------------------------------------------------
+
+/// Sends `parts` as separate writes with a pause between them, so the server sees
+/// them as separate reads, and returns the response.
+async fn get_in_parts(addr: SocketAddr, parts: &[&str]) -> String {
+    let mut stream = TcpStream::connect(addr).await.expect("connect");
+    for part in parts {
+        stream.write_all(part.as_bytes()).await.expect("send part");
+        stream.flush().await.expect("flush");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .await
+        .expect("read response");
+    response
+}
+
+/// A callback whose `iss` has not arrived when the `state` and `code` have must
+/// wait for it, not fail a required-issuer check on the prefix.
+#[tokio::test]
+async fn a_request_split_across_segments_is_judged_whole() {
+    let (addr, waiter) = start_checking(CallbackTimeouts::DEFAULT.per_connection, check(true));
+
+    let response = get_in_parts(
+        addr,
+        &[
+            "GET /callback?code=abc&state=s1",
+            "&iss=https%3A%2F%2Foauth.example.com HTTP/1.1\r\n",
+            "Host: localhost\r\n\r\n",
+        ],
+    )
+    .await;
+
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert_eq!(waiter.await.expect("join").expect("code"), "abc");
+}
+
+/// A second `iss` past what a fixed-size read would have seen is still found.
+#[tokio::test]
+async fn a_repeated_issuer_past_the_first_few_kilobytes_is_still_rejected() {
+    let padding = "p".repeat(5000);
+    let target = format!(
+        "/callback?code=abc&state=s1&iss=https%3A%2F%2Foauth.example.com&pad={padding}\
+         &iss=https%3A%2F%2Foauth.example.com"
+    );
+
+    let (response, outcome) = callback_with_issuer(true, &target).await;
+
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(outcome.expect_err("repeated").contains("more than one"));
+}
+
+/// An oversized line is refused outright, and does not end the flow.
+#[tokio::test]
+async fn an_oversized_request_line_is_refused_and_the_flow_continues() {
+    let (addr, waiter) = start_checking(CallbackTimeouts::DEFAULT.per_connection, check(true));
+    let padding = "p".repeat(9000);
+
+    let response = get(addr, &format!("/callback?code=abc&state=s1&pad={padding}")).await;
+    assert!(response.starts_with("HTTP/1.1 414"), "{response}");
+    get(
+        addr,
+        "/callback?code=abc&state=s1&iss=https%3A%2F%2Foauth.example.com",
+    )
+    .await;
+
+    assert_eq!(waiter.await.expect("join").expect("code"), "abc");
+}
+
+/// A client that sends part of a line and stalls is dropped at the connection
+/// deadline and cannot hold up the real callback.
+#[tokio::test]
+async fn an_unfinished_request_line_is_dropped_at_the_connection_deadline() {
+    let (addr, waiter) = start_checking(Duration::from_millis(200), check(true));
+    let mut stalled = TcpStream::connect(addr).await.expect("connect");
+    stalled
+        .write_all(b"GET /callback?code=abc&state=s1")
+        .await
+        .expect("partial request");
+
+    assert!(closed_within(&mut stalled, Duration::from_secs(2)).await);
+    get(
+        addr,
+        "/callback?code=abc&state=s1&iss=https%3A%2F%2Foauth.example.com",
+    )
+    .await;
+
+    assert_eq!(waiter.await.expect("join").expect("code"), "abc");
+}
