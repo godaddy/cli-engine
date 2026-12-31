@@ -143,9 +143,9 @@ async fn claim_slot(
     slots: &Arc<Semaphore>,
     oldest_first: &mut VecDeque<AbortHandle>,
 ) -> Option<OwnedSemaphorePermit> {
-    while oldest_first.front().is_some_and(AbortHandle::is_finished) {
-        oldest_first.pop_front();
-    }
+    // Drop every finished handle, not just those at the front: an idle connection
+    // at the front would otherwise let finished ones pile up behind it.
+    oldest_first.retain(|handle| !handle.is_finished());
     if let Ok(permit) = Arc::clone(slots).try_acquire_owned() {
         return Some(permit);
     }
