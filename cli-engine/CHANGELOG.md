@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.2](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.11.1...cli-engine-v0.11.2) (2026-12-31)
+
+
+### Features
+
+* **auth:** verify the iss parameter of the OAuth login callback (RFC 9207) ([#174](https://github.com/godaddy/cli-engine/issues/174)) ([c8b2867](https://github.com/godaddy/cli-engine/commit/c8b28676c0a4ce899489b88d4974eff46496bc1e))
+
+
+### Bug Fixes
+
+* **auth:** serve OAuth loopback callback connections concurrently ([#172](https://github.com/godaddy/cli-engine/issues/172)) ([d77d938](https://github.com/godaddy/cli-engine/commit/d77d938c8e86f7169dd4910db94eb9e0d3cf532b))
+
 ## [0.11.1](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.11.0...cli-engine-v0.11.1) (2026-12-31)
 
 
