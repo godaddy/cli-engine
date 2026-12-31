@@ -19,7 +19,7 @@ base64 = "0.22.1"
 bytes = "1.11"
 cli-engine-macros = { version = "0.2.1", path = "../cli-engine-macros" }
 jsonwebtoken = { version = "12", optional = true, default-features = false, features = ["aws_lc_rs"] }
-keyring = { version = "3.6.1", optional = true, default-features = false }
+keyring = { version = "4.2", optional = true }
 open = { version = "5.4.1", optional = true }
 rand = { version = "0.9", optional = true }
 sha2 = "0.10.9"
@@ -49,15 +49,6 @@ inquire = "0.9.4"
 # dependency tree through `tempfile` and `crossterm`.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6.1", optional = true, default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3.6.1", optional = true, default-features = false, features = ["apple-native"] }
-
-[target.'cfg(windows)'.dependencies]
-keyring = { version = "3.6.1", optional = true, default-features = false, features = ["windows-native"] }
 
 [features]
 pkce-auth = ["dep:jsonwebtoken", "dep:keyring", "dep:open", "dep:rand", "dep:url", "dep:zeroize"]

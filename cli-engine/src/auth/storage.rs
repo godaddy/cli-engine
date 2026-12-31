@@ -523,6 +523,46 @@ mod keychain {
             },
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        // Stored logins are located by these exact names; changing either orphans
+        // every credential written by earlier releases.
+        #[test]
+        fn keychain_naming_is_stable() {
+            assert_eq!(KEYCHAIN_USER, "token");
+            let key = CredentialKey::new("app", "prov", "dev");
+            assert_eq!(keychain_service(&key), "app/prov/dev");
+            let key = CredentialKey::new("", "prov", "dev");
+            assert_eq!(keychain_service(&key), "prov/dev");
+        }
+
+        // An entry written through the plain keyring API under the legacy naming
+        // is the shape earlier releases stored. Needs a real, unlocked system
+        // keychain, so run it on request:
+        // `cargo test --features pkce-auth -- --ignored keychain_legacy`.
+        #[tokio::test]
+        #[ignore = "uses the real system keychain"]
+        async fn keychain_legacy_entry_reads_overwrites_and_deletes() {
+            let app = format!("cli-engine-compat-test-{}", std::process::id());
+            let key = CredentialKey::new(&app, "prov", "dev");
+            let legacy =
+                keyring::Entry::new(&keychain_service(&key), KEYCHAIN_USER).expect("entry");
+            legacy.set_password("legacy").expect("seed");
+
+            let storage = KeyringStorage::new();
+            assert_eq!(storage.load(&key).await.as_deref(), Some("legacy"));
+            storage.save(&key, "updated").await.expect("save");
+            assert_eq!(legacy.get_password().expect("read back"), "updated");
+            storage.delete(&key).await;
+            assert!(matches!(
+                legacy.get_password(),
+                Err(keyring::Error::NoEntry)
+            ));
+        }
+    }
 }
 
 /// Builds the credential storage backend for `mode`.
