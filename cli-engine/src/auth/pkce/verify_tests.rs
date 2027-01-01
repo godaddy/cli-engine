@@ -521,7 +521,7 @@ async fn without_a_verifier_a_login_is_accepted_as_before() {
 
 #[tokio::test]
 async fn status_reports_a_rejected_stored_token_as_an_error() {
-    let verifier = ScriptedVerifier::new(vec![rejected("the token has expired")]);
+    let verifier = ScriptedVerifier::new(vec![rejected("the audience is not this client")]);
     let (provider, _storage) = provider_with(&verifier);
     provider
         .save_stored("dev", &good_stored_token())
@@ -532,6 +532,124 @@ async fn status_reports_a_rejected_stored_token_as_an_error() {
     let message = err.to_string();
     assert!(message.contains("failed verification"), "{message}");
     assert!(message.contains("log in again"), "{message}");
+}
+
+#[tokio::test]
+async fn status_reports_an_expired_stored_token_as_expired_without_verifying_it() {
+    let verifier = ScriptedVerifier::new(vec![rejected("the token has expired")]);
+    let (provider, _storage) = provider_with(&verifier);
+    let mut stored = token_with_expired_access(Some(id_token_expired()), Some("refresh"));
+    stored.id_token = Some(make_jwt(&json!({
+        "exp": Utc::now().timestamp() - 60,
+        "email": "forged@evil.test",
+        "sub": "forged",
+    })));
+    provider.save_stored("dev", &stored).await.expect("seed");
+
+    let credential = provider
+        .status("dev")
+        .await
+        .expect("expired is not an error");
+    assert!(credential.is_expired());
+    assert!(credential.refreshable);
+    // Nothing in an unverified token may name the identity.
+    assert_eq!(credential.identity, "");
+    assert_eq!(credential.sub, "");
+    assert_eq!(verifier.calls(), 0);
+}
+
+#[tokio::test]
+async fn status_reports_a_credential_as_expired_when_only_its_id_token_has_expired() {
+    let verifier = ScriptedVerifier::new(vec![rejected("the token has expired")]);
+    let (provider, _storage) = provider_with(&verifier);
+    // The access token is good for an hour, so only the id_token has lapsed.
+    let mut stored = token_with_id_token(Some(id_token_expired()));
+    stored.refresh_token = Some("refresh".to_owned());
+    provider.save_stored("dev", &stored).await.expect("seed");
+
+    let credential = provider
+        .status("dev")
+        .await
+        .expect("expired is not an error");
+    assert!(credential.is_expired());
+    assert!(credential.refreshable);
+    assert_eq!(credential.identity, "");
+    assert_eq!(verifier.calls(), 0);
+}
+
+#[tokio::test]
+async fn status_reports_the_id_tokens_expiry_when_it_comes_before_the_access_tokens() {
+    let verifier = ScriptedVerifier::accepting("real@example.com");
+    let (provider, _storage) = provider_with(&verifier);
+    let id_token_expiry = Utc::now().timestamp() + 1800;
+    let stored = token_with_id_token(Some(id_token_expiring_at(id_token_expiry)));
+    provider.save_stored("dev", &stored).await.expect("seed");
+
+    let credential = provider.status("dev").await.expect("verified");
+    assert_eq!(credential.identity, "real@example.com");
+    assert_eq!(
+        credential.expires_at,
+        super::credential_build::rfc3339_secs(id_token_expiry)
+    );
+}
+
+#[tokio::test]
+async fn without_a_verifier_status_reports_the_access_tokens_expiry() {
+    let storage = Arc::new(MemoryStorage::default());
+    let provider = test_provider()
+        .with_app_id("app")
+        .with_storage(storage.clone());
+    let stored = token_with_id_token(Some(id_token_expired()));
+    let access_expiry = stored.expires_at;
+    provider.save_stored("dev", &stored).await.expect("seed");
+
+    let credential = provider.status("dev").await.expect("no verifier");
+    assert_eq!(
+        credential.expires_at,
+        super::credential_build::rfc3339_secs(access_expiry)
+    );
+}
+
+#[tokio::test]
+async fn status_reports_an_expired_id_token_bearer_as_expired() {
+    let verifier = ScriptedVerifier::new(vec![rejected("the token has expired")]);
+    let (provider, _storage) = provider_with(&verifier);
+    let provider = provider.with_bearer(Bearer::IdToken);
+    let stored = token_with_id_token(Some(id_token_expired()));
+    provider.save_stored("dev", &stored).await.expect("seed");
+
+    let credential = provider
+        .status("dev")
+        .await
+        .expect("expired is not an error");
+    assert!(credential.is_expired());
+    assert_eq!(credential.identity, "");
+    assert_eq!(verifier.calls(), 0);
+}
+
+#[tokio::test]
+async fn status_still_reports_a_stored_token_with_no_usable_expiry_as_an_error() {
+    let verifier = ScriptedVerifier::new(vec![rejected("a required claim is missing")]);
+    let (provider, _storage) = provider_with(&verifier);
+    let stored = token_with_id_token(Some(make_jwt(&json!({"email": "no-exp@example.com"}))));
+    provider.save_stored("dev", &stored).await.expect("seed");
+
+    let err = provider.status("dev").await.expect_err("malformed");
+    assert!(err.to_string().contains("failed verification"), "{err}");
+    assert_eq!(verifier.calls(), 1);
+}
+
+#[tokio::test]
+async fn status_still_reports_an_unavailable_check_on_a_current_token_as_an_error() {
+    let verifier = ScriptedVerifier::new(vec![unavailable()]);
+    let (provider, _storage) = provider_with(&verifier);
+    provider
+        .save_stored("dev", &good_stored_token())
+        .await
+        .expect("seed");
+
+    let err = provider.status("dev").await.expect_err("unavailable");
+    assert!(err.to_string().contains("could not verify"), "{err}");
 }
 
 #[tokio::test]
