@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.3](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.11.2...cli-engine-v0.11.3) (2027-01-01)
+
+
+### Features
+
+* **transport:** let a CLI limit client attribution to approved hosts ([#175](https://github.com/godaddy/cli-engine/issues/175)) ([5cf47eb](https://github.com/godaddy/cli-engine/commit/5cf47eb7c9817078312783ea2024b6ca2cd5f08a))
+
+
+### Bug Fixes
+
+* **auth:** report an expired stored credential as expired instead of a verification error ([#177](https://github.com/godaddy/cli-engine/issues/177)) ([e3ac388](https://github.com/godaddy/cli-engine/commit/e3ac38841ffc51d88db8a82227385cb35be3b9c3))
+
 ## [0.11.2](https://github.com/godaddy/cli-engine/compare/cli-engine-v0.11.1...cli-engine-v0.11.2) (2026-12-31)
 
 
