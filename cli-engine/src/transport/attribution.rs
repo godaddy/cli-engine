@@ -15,7 +15,7 @@
 //! lists directories. A match does not prove a model issued the command, and no
 //! match does not prove a human did.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, fmt, path::Path, sync::Arc};
 
 use sha2::{Digest, Sha256};
 
@@ -32,10 +32,13 @@ const SESSION_HASH_BYTES: usize = 8;
 ///
 /// Attribution is off unless a CLI calls
 /// [`CliConfig::with_client_attribution`](crate::CliConfig::with_client_attribution).
+/// Once on, it goes to every destination unless the CLI restricts it with
+/// [`with_host_filter`](Self::with_host_filter).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AttributionConfig {
     session_header: String,
     send_session: bool,
+    host_filter: Option<HostFilter>,
 }
 
 impl Default for AttributionConfig {
@@ -43,9 +46,37 @@ impl Default for AttributionConfig {
         Self {
             session_header: DEFAULT_SESSION_HEADER.to_owned(),
             send_session: true,
+            host_filter: None,
         }
     }
 }
+
+/// The CLI's decision about which hosts may receive attribution.
+///
+/// Compared by identity (two filters are equal only if they share one
+/// closure), which is all `AttributionConfig`'s derived equality needs.
+#[derive(Clone)]
+pub(crate) struct HostFilter(Arc<dyn Fn(&str) -> bool + Send + Sync>);
+
+impl HostFilter {
+    pub(crate) fn allows(&self, host: &str) -> bool {
+        (self.0)(host)
+    }
+}
+
+impl fmt::Debug for HostFilter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HostFilter(..)")
+    }
+}
+
+impl PartialEq for HostFilter {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for HostFilter {}
 
 impl AttributionConfig {
     /// Creates the default configuration: user-agent tokens plus a hashed
@@ -71,6 +102,39 @@ impl AttributionConfig {
     pub fn without_session_id(mut self) -> Self {
         self.send_session = false;
         self
+    }
+
+    /// Sends attribution only to hosts `allows` accepts.
+    ///
+    /// `allows` receives the destination's lowercased host without port or
+    /// userinfo (`api.example.com`, `127.0.0.1`, `[::1]`). A rejected
+    /// destination still receives the plain `<name>/<version>` user-agent.
+    ///
+    /// The check runs where the engine knows the destination: for an
+    /// [`HttpClient`](crate::transport::HttpClient) its base URL, for
+    /// [`reqwest_client_builder_for`](crate::transport::reqwest_client_builder_for)
+    /// its URL, and for the engine's own OAuth requests the endpoint URL. A
+    /// client from
+    /// [`reqwest_client_builder_with`](crate::transport::reqwest_client_builder_with)
+    /// or [`reqwest_client_builder`](crate::transport::reqwest_client_builder)
+    /// names no destination, so with a filter set it gets no attribution
+    /// either. A URL with no host is rejected.
+    ///
+    /// The check runs once per client, against the host it was built for. A
+    /// redirect to another host is not re-checked and keeps the headers the
+    /// request was sent with, so constrain redirects on clients that could be
+    /// sent off approved hosts.
+    #[must_use]
+    pub fn with_host_filter(
+        mut self,
+        allows: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.host_filter = Some(HostFilter(Arc::new(allows)));
+        self
+    }
+
+    pub(crate) fn host_filter(&self) -> Option<HostFilter> {
+        self.host_filter.clone()
     }
 }
 

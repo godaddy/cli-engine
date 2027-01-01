@@ -7,15 +7,19 @@ use std::{
 use reqwest::{StatusCode, header};
 use serde_json::Value;
 
-use super::{AuthInjector, Error};
+use super::{AuthInjector, Error, attribution::HostFilter};
 
 mod factory;
+#[cfg(test)]
+mod identity_tests;
 mod methods;
 #[cfg(test)]
 mod test_support;
 mod timeouts;
 
-pub use factory::{reqwest_client_builder, reqwest_client_builder_with};
+pub use factory::{
+    reqwest_client_builder, reqwest_client_builder_for, reqwest_client_builder_with,
+};
 pub use timeouts::{DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT, TimeoutPolicy};
 
 const MAX_RETRIES: usize = 3;
@@ -23,11 +27,22 @@ const BASE_BACKOFF: Duration = Duration::from_millis(500);
 const BUILTIN_DEFAULT_USER_AGENT: &str = "cli/dev";
 
 /// Process-wide outbound identity: the user-agent and any headers every
-/// client should carry. One lock covers both so they are published together.
+/// client should carry. One lock covers all of it so it is published together.
 #[derive(Clone, Debug)]
 struct ClientIdentity {
     user_agent: String,
     headers: BTreeMap<String, String>,
+    scope: Option<AttributionScope>,
+}
+
+/// Restricts the identity's attribution (the user-agent tokens and the headers)
+/// to destinations the CLI approved.
+#[derive(Clone, Debug)]
+pub(crate) struct AttributionScope {
+    /// The user-agent without attribution tokens, for destinations that are
+    /// not approved.
+    pub(crate) plain_user_agent: String,
+    pub(crate) host_filter: HostFilter,
 }
 
 static CLIENT_IDENTITY: OnceLock<RwLock<ClientIdentity>> = OnceLock::new();
@@ -37,6 +52,7 @@ fn client_identity() -> &'static RwLock<ClientIdentity> {
         RwLock::new(ClientIdentity {
             user_agent: BUILTIN_DEFAULT_USER_AGENT.to_owned(),
             headers: BTreeMap::new(),
+            scope: None,
         })
     })
 }
@@ -50,22 +66,27 @@ fn client_identity() -> &'static RwLock<ClientIdentity> {
 /// user-agent still overrides it for that client.
 ///
 /// This replaces the whole process-wide outbound identity: it also drops any
-/// headers published by client attribution, so the new user-agent is never
-/// paired with a previous execution's session header.
+/// headers and host filter published by client attribution, so the new
+/// user-agent is never paired with a previous execution's session header.
 pub fn set_default_user_agent(user_agent: impl Into<String>) {
     if let Ok(mut current) = client_identity().write() {
         current.user_agent = user_agent.into();
-        // The headers belong to the identity this replaces; keeping them would
-        // pair the new user-agent with a previous execution's session hash.
+        // The headers and scope belong to the identity this replaces; keeping
+        // them would pair the new user-agent with a previous execution's
+        // session hash or host policy.
         current.headers.clear();
+        current.scope = None;
     }
 }
 
 /// Returns the process-wide default user-agent set via
 /// [`set_default_user_agent`], or the builtin default when none was set.
 ///
-/// Used by [`HttpClientBuilder`] and by the engine's OAuth token requests so
-/// that all outbound traffic carries the same user-agent.
+/// This is the full user-agent, attribution tokens included, whatever the
+/// destination. When the CLI restricts attribution with
+/// [`AttributionConfig::with_host_filter`](super::AttributionConfig::with_host_filter),
+/// send this only to hosts that policy would approve; the engine's own clients
+/// apply the policy themselves.
 #[must_use]
 pub fn default_user_agent() -> String {
     client_identity().read().map_or_else(
@@ -87,24 +108,57 @@ pub(crate) fn set_default_headers(headers: BTreeMap<String, String>) {
     }
 }
 
-/// Replaces the user-agent and default headers under one lock acquisition, so
-/// a concurrent reader never observes one app's user-agent with another app's
-/// headers.
-pub(crate) fn set_client_identity(user_agent: String, headers: BTreeMap<String, String>) {
+/// Replaces the user-agent, default headers and attribution scope under one
+/// lock acquisition, so a concurrent reader never observes one app's
+/// user-agent with another app's headers.
+pub(crate) fn set_client_identity(
+    user_agent: String,
+    headers: BTreeMap<String, String>,
+    scope: Option<AttributionScope>,
+) {
     let headers = valid_headers(headers);
     if let Ok(mut current) = client_identity().write() {
         current.user_agent = user_agent;
         current.headers = headers;
+        current.scope = scope;
     }
 }
 
-/// Reads the user-agent and default headers under one lock acquisition. Client
-/// constructors use this so the pair they apply is always self-consistent.
-pub(crate) fn client_identity_snapshot() -> (String, BTreeMap<String, String>) {
-    client_identity().read().map_or_else(
-        |_| (BUILTIN_DEFAULT_USER_AGENT.to_owned(), BTreeMap::new()),
-        |identity| (identity.user_agent.clone(), identity.headers.clone()),
-    )
+/// The user-agent and default headers to send to `url`, read under one lock
+/// acquisition so the pair is always self-consistent.
+///
+/// Without a host filter that is the full identity. With one, it is the full
+/// identity only if the filter approves `url`'s host; any other destination, or
+/// `None` (the caller cannot say where it is going), gets the plain user-agent
+/// and no headers.
+pub(crate) fn client_identity_for(url: Option<&str>) -> (String, BTreeMap<String, String>) {
+    // Copy the identity out and release the lock before running the CLI's
+    // filter: a filter that re-enters this module (for example by calling
+    // `set_default_user_agent`) would otherwise deadlock on the write lock.
+    let Ok(identity) = client_identity().read().map(|identity| identity.clone()) else {
+        return (BUILTIN_DEFAULT_USER_AGENT.to_owned(), BTreeMap::new());
+    };
+    if let Some(scope) = &identity.scope
+        && !url
+            .and_then(url_host)
+            .is_some_and(|host| scope.host_filter.allows(&host))
+    {
+        return (scope.plain_user_agent.clone(), BTreeMap::new());
+    }
+    (identity.user_agent, identity.headers)
+}
+
+/// The lowercased host of `url`, or `None` when it does not parse or has none.
+fn url_host(url: &str) -> Option<String> {
+    reqwest::Url::parse(url)
+        .ok()?
+        .host_str()
+        .map(str::to_ascii_lowercase)
+}
+
+/// The user-agent to send to `url`; see [`client_identity_for`].
+pub(crate) fn user_agent_for(url: &str) -> String {
+    client_identity_for(Some(url)).0
 }
 
 /// Keeps only entries that are valid HTTP header names with valid values, with
@@ -338,14 +392,18 @@ impl HttpClientBuilder {
     /// Creates a builder with a base URL and auth injector.
     ///
     /// Captures the process-wide user-agent and default headers now, as one
-    /// snapshot. Create clients inside command handlers, which run after the
-    /// `execute*` entrypoints have published the CLI's identity, not during
-    /// module registration, which runs earlier.
+    /// snapshot, for this base URL: if the CLI restricted attribution with
+    /// [`AttributionConfig::with_host_filter`](super::AttributionConfig::with_host_filter)
+    /// and the base URL's host is not approved, the snapshot is the plain
+    /// user-agent with no attribution headers. Create clients inside command
+    /// handlers, which run after the `execute*` entrypoints have published the
+    /// CLI's identity, not during module registration, which runs earlier.
     #[must_use]
     pub fn new(base_url: impl Into<String>, auth: Arc<dyn AuthInjector>) -> Self {
-        let (user_agent, process_headers) = client_identity_snapshot();
+        let base_url = base_url.into();
+        let (user_agent, process_headers) = client_identity_for(Some(&base_url));
         Self {
-            base_url: base_url.into(),
+            base_url,
             auth,
             user_agent,
             process_headers,

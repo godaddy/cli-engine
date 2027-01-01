@@ -47,6 +47,29 @@ let config = CliConfig::new("my-cli", "Team CLI", "my-cli")
     );
 ```
 
-The engine resolves attribution once per execution, before any command runs, and publishes it process-wide. Publishing happens in the `execute*` entrypoints, after argv0 resolution, so an argv0 personality publishes its own identity and not the dispatcher's. `Cli::run` deliberately does not publish (so running a `Cli` in tests never mutates process-wide state); a harness that drives `Cli::run` and needs outbound requests to carry the identity must publish it itself. The user-agent and default headers are published and read together, so a client never sees one without the other. It is applied to every `HttpClient` and to every client built from `transport::reqwest_client_builder()` (the entry point for generated or hand-rolled `reqwest` clients), **provided the client is created after publication**. Both capture the process identity at the moment they are created, so build clients inside command handlers (which run after `execute*` has published), not during module registration or `Cli::new`, which runs earlier. A client created too early keeps the identity that was current then and silently omits attribution. The user-agent tokens also reach the engine's own OAuth token requests; the session header does not.
+## Limiting where attribution goes
 
-Because the headers are process-wide defaults, they are sent to whatever host those clients call. Build clients that talk to third-party hosts from a plain `reqwest::Client` if the session header should not reach them.
+By default attribution reaches every host those clients call: the user-agent tokens and the session header are process-wide defaults. A CLI that also talks to hosts it does not own (a presigned storage upload, a third-party identity provider) should restrict it. The engine keeps no host list; the CLI supplies the policy as a closure:
+
+```rust
+use cli_engine::transport::AttributionConfig;
+
+let attribution = AttributionConfig::new()
+    .with_host_filter(|host| host == "godaddy.com" || host.ends_with(".godaddy.com"));
+```
+
+The closure receives the destination's lowercased host without port or userinfo, and returns whether it may receive attribution. A rejected host still gets the plain `<name>/<version>` user-agent, with no `mode/` or `agent/` tokens and no session header.
+
+The engine applies the policy wherever it knows the destination:
+
+| Client | Checked against |
+| --- | --- |
+| `HttpClient` | its base URL |
+| `transport::reqwest_client_builder_for(url, timeouts)` | `url` |
+| OAuth token, discovery and key requests, and `ClientCredentialsInjector` | the endpoint URL |
+
+A client from `reqwest_client_builder()` or `reqwest_client_builder_with(..)` names no destination, so once a filter is set it gets no attribution at all. Switch such clients to `reqwest_client_builder_for(base_url, ..)` to keep attribution on approved hosts. A URL that does not parse or has no host is never approved.
+
+`transport::default_user_agent()` is destination-unaware and returns the full user-agent. A client that sets it by hand on a request to a host it does not own should use a plain user-agent instead.
+
+The check runs once per client, against the host the client was built for. A redirect to another host is not re-checked, and the redirected request keeps the headers it was sent with, so a client that can be redirected off approved hosts should disable or constrain redirects.

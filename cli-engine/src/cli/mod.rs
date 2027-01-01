@@ -441,7 +441,16 @@ impl Cli {
         } else {
             (self.config.user_agent_string(), BTreeMap::new())
         };
-        crate::transport::client::set_client_identity(user_agent, headers);
+        let scope = self
+            .config
+            .attribution
+            .as_ref()
+            .and_then(crate::transport::AttributionConfig::host_filter)
+            .map(|host_filter| crate::transport::client::AttributionScope {
+                plain_user_agent: self.config.user_agent_string(),
+                host_filter,
+            });
+        crate::transport::client::set_client_identity(user_agent, headers, scope);
     }
 
     /// Computes the outbound User-Agent and default headers for `signals`:

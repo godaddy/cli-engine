@@ -6,7 +6,7 @@
 //! outbound policy (user-agent, timeouts, and future correlation headers) is
 //! defined once in the engine instead of per call site.
 
-use super::{client_identity_snapshot, timeouts::TimeoutPolicy};
+use super::{client_identity_for, timeouts::TimeoutPolicy};
 
 /// Returns a [`reqwest::ClientBuilder`] preconfigured with the engine's
 /// outbound policy.
@@ -18,6 +18,10 @@ use super::{client_identity_snapshot, timeouts::TimeoutPolicy};
 ///   every request, so attribution reaches every client built here. A later
 ///   `.default_headers(..)` on the returned builder adds to them; on a name
 ///   clash the later value wins.
+/// - With a host filter configured (see
+///   [`AttributionConfig::with_host_filter`](crate::transport::AttributionConfig::with_host_filter)),
+///   this function cannot tell where the client will go, so it carries no
+///   attribution; use [`reqwest_client_builder_for`] to name the destination.
 /// - Both are captured when this function is called, as one snapshot. Call it
 ///   from a command handler (after the `execute*` entrypoints have published
 ///   the identity), not during module registration, which runs earlier.
@@ -42,7 +46,25 @@ pub fn reqwest_client_builder() -> reqwest::ClientBuilder {
 /// once set, so choose the policy here rather than trying to remove a timeout
 /// from the builder afterwards.
 pub fn reqwest_client_builder_with(timeouts: TimeoutPolicy) -> reqwest::ClientBuilder {
-    let (user_agent, headers) = client_identity_snapshot();
+    builder_with_identity(timeouts, client_identity_for(None))
+}
+
+/// Like [`reqwest_client_builder_with`], for a client that will call `url`.
+///
+/// This is the form that works with
+/// [`AttributionConfig::with_host_filter`](crate::transport::AttributionConfig::with_host_filter):
+/// the identity is the full attributed one only if the CLI's filter approves
+/// `url`'s host. `url` only names the destination; the client can still be used
+/// for others. Without a host filter this is identical to
+/// [`reqwest_client_builder_with`].
+pub fn reqwest_client_builder_for(url: &str, timeouts: TimeoutPolicy) -> reqwest::ClientBuilder {
+    builder_with_identity(timeouts, client_identity_for(Some(url)))
+}
+
+fn builder_with_identity(
+    timeouts: TimeoutPolicy,
+    (user_agent, headers): (String, std::collections::BTreeMap<String, String>),
+) -> reqwest::ClientBuilder {
     // The user-agent goes last: `reqwest` stores it as a default header, so
     // applying it after the header map keeps a `user-agent` entry in that map
     // from replacing the identity, matching how `HttpClient` ranks them.
@@ -252,11 +274,12 @@ mod tests {
                 "a-session-hash".to_owned(),
             )]
             .into(),
+            None,
         );
 
         super::super::set_default_user_agent("cli-b/2");
 
-        let (user_agent, headers) = client_identity_snapshot();
+        let (user_agent, headers) = client_identity_for(None);
         assert_eq!(user_agent, "cli-b/2");
         assert!(headers.is_empty(), "stale headers survived: {headers:?}");
     }
@@ -273,6 +296,7 @@ mod tests {
             super::super::set_client_identity(
                 "identity/1".to_owned(),
                 [("user-agent".to_owned(), "sneaky/0".to_owned())].into(),
+                None,
             );
             reqwest_client_builder().build().expect("client builds")
         };
@@ -424,6 +448,7 @@ mod tests {
             super::super::set_client_identity(
                 "app-a/1".to_owned(),
                 [("x-app".to_owned(), "a".to_owned())].into(),
+                None,
             );
             let builder = crate::transport::HttpClientBuilder::new(
                 url.trim_end_matches('/'),
@@ -432,6 +457,7 @@ mod tests {
             super::super::set_client_identity(
                 "app-b/2".to_owned(),
                 [("x-app-b".to_owned(), "b".to_owned())].into(),
+                None,
             );
             builder.build()
         };
@@ -462,6 +488,7 @@ mod tests {
                         super::super::set_client_identity(
                             tag.clone(),
                             std::collections::BTreeMap::from([("x-app".to_owned(), tag)]),
+                            None,
                         );
                     }
                 })
@@ -469,7 +496,7 @@ mod tests {
             .collect();
         let reader = std::thread::spawn(|| {
             for _ in 0..20_000 {
-                let (user_agent, headers) = client_identity_snapshot();
+                let (user_agent, headers) = client_identity_for(None);
                 if let Some(app) = headers.get("x-app") {
                     assert_eq!(&user_agent, app, "torn identity: {user_agent} / {app}");
                 }

@@ -13,6 +13,24 @@ use super::{
 use crate::{CliCoreError, Result, transport::AuthInjector};
 
 impl HttpClient {
+    /// The absolute URL for `path` under the base URL.
+    ///
+    /// Plain concatenation lets a path that does not start with `/`
+    /// (`.evil.test/`, `@evil.test/x`) change the host, and with it where the
+    /// credential and attribution headers go, so a built URL whose origin
+    /// differs from the base's is rejected. A URL that does not parse is left
+    /// for `reqwest` to reject.
+    pub(super) fn request_url(&self, path: &str) -> Result<String> {
+        let url = format!("{}{}", self.base_url, path);
+        let origin = |url: &str| reqwest::Url::parse(url).ok().map(|url| url.origin());
+        match (origin(&self.base_url), origin(&url)) {
+            (Some(base), Some(built)) if base != built => Err(CliCoreError::message(
+                "transport: request path changes the host of the base URL",
+            )),
+            _ => Ok(url),
+        }
+    }
+
     /// Creates a client builder.
     #[must_use]
     pub fn builder(base_url: impl Into<String>, auth: Arc<dyn AuthInjector>) -> HttpClientBuilder {
@@ -496,7 +514,7 @@ impl HttpClient {
         path: &str,
         form: reqwest::multipart::Form,
     ) -> Result<reqwest::Response> {
-        let url = format!("{}{}", self.base_url, path);
+        let url = self.request_url(path)?;
         let builder = self
             .base
             .post(url)
@@ -532,7 +550,7 @@ impl HttpClient {
         content_type: &str,
         body: Option<Vec<u8>>,
     ) -> Result<reqwest::Response> {
-        let url = format!("{}{}", self.base_url, path);
+        let url = self.request_url(path)?;
         let method_text = method.as_str().to_owned();
         let mut builder = self
             .base
@@ -584,7 +602,7 @@ impl HttpClient {
     }
 
     async fn send_get_raw_once(&self, path: &str) -> Result<reqwest::Response> {
-        let url = format!("{}{}", self.base_url, path);
+        let url = self.request_url(path)?;
         let builder = self
             .base
             .get(url)
@@ -717,7 +735,7 @@ impl HttpClient {
         path: &str,
         body: Option<&B>,
     ) -> Result<reqwest::RequestBuilder> {
-        let url = format!("{}{}", self.base_url, path);
+        let url = self.request_url(path)?;
         let mut builder = self
             .base
             .request(method, url)

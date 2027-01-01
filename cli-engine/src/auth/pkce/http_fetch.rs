@@ -68,7 +68,7 @@ pub(super) async fn get_json<T: DeserializeOwned>(
         .get(url)
         .header(
             reqwest::header::USER_AGENT,
-            crate::transport::client::default_user_agent(),
+            crate::transport::client::user_agent_for(url),
         )
         .send()
         .await
