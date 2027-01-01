@@ -7,8 +7,8 @@
 use async_trait::async_trait;
 
 use super::{
-    PkceAuthProvider, StepUp, Verification, ensure_granted, enumerate, granted_scopes,
-    login_scopes, plan_step_up, scopes_to_verify,
+    PkceAuthProvider, StepUp, Verification, credential_build::rfc3339_secs, ensure_granted,
+    enumerate, granted_scopes, login_scopes, plan_step_up, scopes_to_verify,
 };
 use crate::{Credential, Result, auth::AuthProvider, auth::CredentialRequest, error::CliCoreError};
 
@@ -84,15 +84,28 @@ impl AuthProvider for PkceAuthProvider {
                 "not logged in for environment {env:?}"
             )));
         };
-        // Reported as an error, not shown with a blank identity: the stored copy
-        // is writable by the user's other processes, so nothing in it is trusted
-        // until the verifier has accepted it.
-        if let Verification::Rejected(reason) = self.verify_token(env, &mut token).await? {
+        // An expired token is never served, so it has nothing to vouch for: it is
+        // reported as expired, with no identity because none of its claims were
+        // verified. Rejection of a token that is still current is an error, not a
+        // blank identity: the stored copy is writable by the user's other
+        // processes, so nothing in it is trusted until the verifier has accepted it.
+        if !token.is_past_expiry(self.bearer)
+            && let Verification::Rejected(reason) = self.verify_token(env, &mut token).await?
+        {
             return Err(CliCoreError::message(format!(
                 "the stored id_token for environment {env:?} failed verification ({reason}); log in again"
             )));
         }
-        self.bearer_credential(env, &token)
+        let mut credential = self.bearer_credential(env, &token)?;
+        // Under a verifier the id_token bounds how long the credential is usable
+        // as it is, and it commonly expires before the access token. Reporting the
+        // earlier expiry tells a reader that the next command will refresh it.
+        if self.verifier.is_some()
+            && let Some(expiry) = token.earliest_expiry(self.bearer)
+        {
+            credential.expires_at = rfc3339_secs(expiry);
+        }
+        Ok(credential)
     }
 
     async fn logout(&self, env: &str) -> Result<()> {

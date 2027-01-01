@@ -180,6 +180,24 @@ impl StoredToken {
         self.id_token_expiry().is_some_and(outlives_expiry_buffer)
     }
 
+    /// When this token stops being usable as it is, in Unix seconds: the access
+    /// token's expiry (when it is the bearer) or the id_token's, whichever comes
+    /// first. The id_token's counts because, under a verifier, the identity it
+    /// vouches for must not outlive it. `None` when neither is known.
+    pub(super) fn earliest_expiry(&self, bearer: Bearer) -> Option<i64> {
+        let access = (bearer == Bearer::AccessToken).then_some(self.expires_at);
+        access.into_iter().chain(self.id_token_expiry()).min()
+    }
+
+    /// Whether the token has already passed [`earliest_expiry`](Self::earliest_expiry),
+    /// so it is no longer served. Unlike [`is_valid_for`](Self::is_valid_for) this
+    /// has no safety buffer, and an id_token with no usable `exp` is not expired,
+    /// just unusable.
+    pub(super) fn is_past_expiry(&self, bearer: Bearer) -> bool {
+        self.earliest_expiry(bearer)
+            .is_some_and(|expiry| expiry <= chrono::Utc::now().timestamp())
+    }
+
     /// The token `bearer` selects, and when it expires (Unix seconds).
     ///
     /// # Errors
